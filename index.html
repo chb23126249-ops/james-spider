@@ -41,6 +41,14 @@ svg { display: block; width: 100%; height: 100%; }
 .eye { fill: var(--eye); }
 .name { fill: var(--name); font: 600 13px system-ui, sans-serif; text-anchor: middle; opacity: .35; pointer-events: none; }
 .lv { text-anchor: start; }
+.xpT { fill: var(--name); opacity: .1; }
+.xpF { fill: var(--name); opacity: .5; }
+#feed { position: absolute; right: max(16px, env(safe-area-inset-right, 0px)); bottom: 22px; z-index: 2;
+  font: 600 13px system-ui, sans-serif; color: var(--name); background: transparent; cursor: pointer;
+  border: 1px solid rgba(189, 189, 189, .35); border-radius: 6px; padding: 7px 14px; opacity: .6; touch-action: manipulation; }
+#feed:hover { opacity: .95; }
+#feed:focus-visible { outline: 2px solid var(--name); outline-offset: 2px; opacity: 1; }
+#feed:disabled { opacity: .25; cursor: default; }
 .thread { stroke: var(--thread); stroke-width: 1; stroke-opacity: .8; fill: none; }
 
 .silkb { fill: var(--silk); opacity: 0; }
@@ -55,6 +63,7 @@ svg { display: block; width: 100%; height: 100%; }
 </head>
 <body>
 <div id="stage" role="img" aria-label="A web in the corner and a small spider named James"></div>
+<button id="feed" type="button">먹이 주기</button>
 <script>
 (() => {
 'use strict'
@@ -160,11 +169,12 @@ stage.innerHTML = `<svg id="sv" xmlns="http://www.w3.org/2000/svg" preserveAspec
 <g id="shellL"></g><g id="webL"></g><g id="preyL"></g>
 <path id="thread" class="thread" d="" style="display:none"/>
 <text id="lv" class="name lv" x="20" y="34">Lv 1</text>
+<rect id="xpT" class="xpT" x="0" y="0" width="0" height="4"/><rect id="xpF" class="xpF" x="0" y="0" width="0" height="4"/>
 <g id="jam"><g id="spG">${SPIDER}</g><text id="label" class="name">James</text></g>
 </svg>`
 const $ = id => document.getElementById(id)
 const sv = $('sv'), webL = $('webL'), preyL = $('preyL'), shellL = $('shellL')
-const spG = $('spG'), label = $('label'), threadEl = $('thread')
+const spG = $('spG'), label = $('label'), threadEl = $('thread'), xpT = $('xpT'), xpF = $('xpF')
 const NS = 'http://www.w3.org/2000/svg'
 const svgEl = (tag, attrs, parent) => {
   const e = document.createElementNS(NS, tag)
@@ -247,6 +257,8 @@ const layout = () => {
     if (s.state !== 1 && !inRect(s.ax, s.ay, 0) && !inRect(s.bx, s.by, 0)) { s.state = 1; s.p = 1; s.dir = 0 }
   }
   label.setAttribute('font-size', f1(13 * clamp(u, 0.85, 1.1)))
+  for (const r of [xpT, xpF]) r.setAttribute('y', f1(H - 6))
+  xpT.setAttribute('width', f1(W))
   dirtyAll = true
   if (typeof J !== 'undefined') clampJ()
 }
@@ -271,6 +283,8 @@ const resetPose = () => { J.twist = 0; J.lunge = 0; J.scale = 1; J.lock = 0; J.s
 
 // ---------------------------------------------------------------- persistence (level and food only; every access guarded)
 const KEY = 'james:v1'
+// Opening the page as ...?reset starts James over from level 1.
+try { if (/[?&]reset(&|$)/.test(location.search)) localStorage.removeItem(KEY) } catch (e) { /* ignore */ }
 let level = 1, food = 0
 try {
   const s = JSON.parse(localStorage.getItem(KEY) || '{}')
@@ -281,6 +295,9 @@ const save = () => { try { localStorage.setItem(KEY, JSON.stringify({ level, foo
 const need = l => 12 + 3 * l
 let moltDue = food >= need(level)
 const showLevel = () => { document.getElementById('lv').textContent = 'Lv ' + level }
+// Experience bar along the bottom edge: how full James is for the next molt.
+const xpTarget = () => clamp(food / need(level), 0, 1)
+let xpShown = 0
 
 // ---------------------------------------------------------------- cursor
 const cur = { x: 0, y: 0, speed: 0, last: -99, present: false, down: false, moved: false, lastEv: 0, travel: 0, downAt: 0, startX: 0, startY: 0 }
@@ -344,6 +361,15 @@ const spawnBug = (key, mode) => {
 const updateBugs = () => {
   for (const b of bugs.slice()) {
     b.age += dt
+    // The strand it hangs on is gone (torn): no web, so no stuck motion. A bug that was only
+    // caught flies off; one already wrapped drops and lies there for James.
+    if (b.state === 'stuck' && b.strand.state !== 1) {
+      ;[b.x, b.y] = strandPt(b.strand, b.su)
+      if (b.wrapT < 0) {
+        b.state = 'escape'; b.t = 0
+        b.ex = Math.random() < 0.5 ? -80 * u : W + 80 * u; b.ey = -80 * u
+      } else b.state = 'landed'
+    }
     if (b.state === 'fly') {
       b.t += dt
       if (b.mode === 'web') [b.tx, b.ty] = strandPt(b.strand, b.su)
@@ -357,7 +383,8 @@ const updateBugs = () => {
       b.x = nx; b.y = ny
       if (p >= 1) {
         b.age = 0
-        if (b.mode === 'web') {
+        // Only a web that is still there catches it; if the strand was torn on the way, it just lands.
+        if (b.mode === 'web' && b.strand.state === 1) {
           b.state = 'stuck'
           const ux = (b.tx - b.sx) / len, uy = (b.ty - b.sy) / len
           addJig(b.tx, b.ty, ux, uy, IMPACT * u)
@@ -392,17 +419,6 @@ const updateBugs = () => {
     b.shape.style.opacity = b.flyOp
     b.silk.style.opacity = b.silkOp
     b.silk.setAttribute('transform', `scale(${f2(b.silkScale)})`)
-  }
-}
-// Called when a strand is torn: a bug that was only stuck (not yet wrapped) tears free and flies off.
-const releaseBugsOn = s => {
-  for (const b of bugs) {
-    if (b.state === 'stuck' && b.strand === s && b.wrapT < 0) {
-      const [x, y] = bugPos(b)
-      b.x = x; b.y = y
-      b.state = 'escape'; b.t = 0
-      b.ex = Math.random() < 0.5 ? -80 * u : W + 80 * u; b.ey = -80 * u
-    }
   }
 }
 const bugReady = () => bugs.find(b => (b.state === 'stuck' || b.state === 'landed') && !b.claimed && b.age >= 0.8) || null
@@ -756,21 +772,54 @@ const stagePos = e => {
   const r = stage.getBoundingClientRect()
   return [e.clientX - r.left, e.clientY - r.top]
 }
+// Where along the strand (3 to 4) the pointer's path (1 to 2) crosses it: 0..1, or -1 for no crossing.
 const segHit = (x1, y1, x2, y2, x3, y3, x4, y4) => {
   const d = (x2 - x1) * (y4 - y3) - (y2 - y1) * (x4 - x3)
-  if (Math.abs(d) < 1e-9) return false
+  if (Math.abs(d) < 1e-9) return -1
   const t = ((x3 - x1) * (y4 - y3) - (y3 - y1) * (x4 - x3)) / d
   const s = ((x3 - x1) * (y2 - y1) - (y3 - y1) * (x2 - x1)) / d
-  return t >= 0 && t <= 1 && s >= 0 && s <= 1
+  return t >= 0 && t <= 1 && s >= 0 && s <= 1 ? s : -1
+}
+// A cut strand snaps in two. Each half whips back toward the end it is still tied to, then
+// goes limp, sags and fades. The web around the cut twitches as the tension lets go.
+const debris = []
+const tearAt = (s, t, dx, dy) => {
+  const P = strandPt(s, t)
+  for (const [ax, ay] of [[s.ax, s.ay], [s.bx, s.by]]) {
+    const len = Math.hypot(P[0] - ax, P[1] - ay)
+    if (len < 3) continue
+    const el = svgEl('path', { class: s.kind === 'spoke' ? 'radial' : 'ringl', fill: 'none' }, webL)
+    debris.push({ el, ax, ay, px: P[0], py: P[1], len, t: 0, dur: 0.8 + Math.min(0.9, len / (260 * u)), swing: Math.random() < 0.5 ? -1 : 1 })
+  }
+  if (jigs.length < 10) addJig(P[0], P[1], dx, dy, 5 * u)
+}
+const updateDebris = () => {
+  for (let i = debris.length - 1; i >= 0; i--) {
+    const d = debris[i]
+    d.t += dt
+    const k = Math.min(1, d.t / d.dur)
+    const snap = 1 - Math.pow(1 - Math.min(1, d.t / 0.3), 3)
+    const fx = d.px + (d.ax - d.px) * snap * 0.8
+    const fy = d.py + (d.ay - d.py) * snap * 0.8
+    const sw = d.swing * d.len * 0.2 * Math.sin(d.t * 16) * (1 - k)
+    const ex = fx - ((d.py - d.ay) / d.len) * sw
+    const ey = fy + ((d.px - d.ax) / d.len) * sw
+    const cx = (d.ax + ex) / 2, cy = (d.ay + ey) / 2 + d.len * 0.35 * k * k
+    d.el.setAttribute('d', `M${f1(d.ax)},${f1(d.ay)}Q${f1(cx)},${f1(cy)} ${f1(ex)},${f1(ey)}`)
+    d.el.style.opacity = f2(1 - k)
+    if (k >= 1) { d.el.remove(); debris.splice(i, 1) }
+  }
 }
 const tear = (x1, y1, x2, y2) => {
+  const L = Math.hypot(x2 - x1, y2 - y1) || 1
   for (const s of strands) {
     if (s.state !== 1) continue
     if (!inRect(s.ax, s.ay, 0) && !inRect(s.bx, s.by, 0)) continue
-    if (segHit(x1, y1, x2, y2, s.ax, s.ay, s.bx, s.by)) {
+    const t = segHit(x1, y1, x2, y2, s.ax, s.ay, s.bx, s.by)
+    if (t >= 0) {
       s.state = 0; s.p = 0
       drawStrand(s)
-      releaseBugsOn(s)
+      tearAt(s, t, (x2 - x1) / L, (y2 - y1) / L)
     }
   }
 }
@@ -840,11 +889,28 @@ const tick = d => {
   for (let i = jigs.length - 1; i >= 0; i--) if (jigs[i].t > 2.2) jigs.splice(i, 1)
   if (jigs.length || had || dirtyAll) { strands.forEach(drawStrand); dirtyAll = false }
   updateShells()
+  updateDebris()
+  if (feedCool > 0) feedCool -= d
+  const feedOff = feedCool > 0 || bugs.length >= 3
+  if (feedBtn.disabled !== feedOff) feedBtn.disabled = feedOff
+  xpShown += (xpTarget() - xpShown) * Math.min(1, d * 5)
+  xpF.setAttribute('width', f1(W * xpShown))
   render()
 }
 
+// Feed button: drops a bug in for James, with a short wait and at most three on screen.
+const feedBtn = $('feed')
+let feedCool = 0
+feedBtn.addEventListener('click', () => {
+  if (feedCool > 0 || bugs.length >= 3) return
+  spawnBug()
+  feedCool = 6
+  feedBtn.disabled = true
+})
+
 layout()
 showLevel()
+xpShown = xpTarget()
 J.x = W * 0.45; J.y = H * 0.4
 clampJ()
 render()
