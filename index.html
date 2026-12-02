@@ -1,0 +1,871 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>James</title>
+<style>
+/* Layout: one black screen. A web in the bottom-right corner and one small spider, James.
+   Palette: the same grays as the app version, on pure black. */
+:root {
+  --bg: #000;
+  --web: #a6a6a6;
+  --ring: #b4b4b4;
+  --leg: #959595;
+  --abd: #7d7d7d;
+  --ceph: #8f8f8f;
+  --chel: #6e6e6e;
+  --stripe: #9c9c9c;
+  --chevron: #5f5f5f;
+  --groove: #777;
+  --palp: #8a8a8a;
+  --eye: #2b2b2b;
+  --name: #bdbdbd;
+  --silk: #f0f0f0;
+  --thread: #cfcfcf;
+  color-scheme: dark;
+}
+html, body { margin: 0; height: 100%; background: var(--bg); overflow: hidden; }
+body { touch-action: none; -webkit-user-select: none; user-select: none; }
+#stage { position: absolute; inset: 0; }
+svg { display: block; width: 100%; height: 100%; }
+
+.radial { stroke: var(--web); stroke-opacity: .7; stroke-width: 1.2; stroke-linecap: round; }
+.ringl { stroke: var(--ring); stroke-opacity: .55; stroke-width: 1; stroke-linecap: round; }
+.leg { stroke: var(--leg); stroke-width: 1.2; fill: none; stroke-linecap: round; stroke-linejoin: round; }
+.abd { fill: var(--abd); } .ceph { fill: var(--ceph); } .chel { fill: var(--chel); }
+.stripe { stroke: var(--stripe); stroke-width: 1; stroke-linecap: round; }
+.chevron { stroke: var(--chevron); stroke-width: .8; fill: none; stroke-linejoin: round; }
+.groove { stroke: var(--groove); stroke-width: .5; }
+.palp { stroke: var(--palp); stroke-width: .9; fill: none; stroke-linecap: round; }
+.eye { fill: var(--eye); }
+.name { fill: var(--name); font: 600 13px system-ui, sans-serif; text-anchor: middle; opacity: .35; pointer-events: none; }
+.thread { stroke: var(--thread); stroke-width: 1; stroke-opacity: .8; fill: none; }
+
+.silkb { fill: var(--silk); opacity: 0; }
+.buzz { animation: buzz .09s linear infinite alternate; }
+.wing { fill: #f2f2f2; opacity: .75; animation: flap .05s linear infinite alternate; }
+.mw { fill: #cdbf9e; animation-duration: .13s; }
+.glow { fill: #e6ff8a; animation: glow 1.7s ease-in-out infinite; }
+@keyframes buzz { from { transform: translate(-1.2px, .7px); } to { transform: translate(1.2px, -.7px); } }
+@keyframes flap { from { transform: scale(1, 1); } to { transform: scale(1, .3); } }
+@keyframes glow { 0%, 100% { opacity: .15; } 50% { opacity: .75; } }
+</style>
+</head>
+<body>
+<div id="stage" role="img" aria-label="A web in the corner and a small spider named James"></div>
+<script>
+(() => {
+'use strict'
+
+// ---------------------------------------------------------------- helpers
+const clamp = (v, a, b) => Math.min(b, Math.max(a, v))
+const rad = d => (d * Math.PI) / 180
+const wrap180 = a => { a %= 360; if (a > 180) a -= 360; if (a < -180) a += 360; return a }
+const rnd = (a, b) => a + Math.random() * (b - a)
+const pick = arr => arr[Math.floor(Math.random() * arr.length)]
+const sine = t => (1 - Math.cos(Math.PI * t)) / 2
+const f1 = n => n.toFixed(1)
+const f2 = n => n.toFixed(2)
+const hdg = (ax, ay, bx, by) => (Math.atan2(by - ay, bx - ax) * 180) / Math.PI + 90 // 0 = up
+
+// Tuned values carried over from the app version (units scale with `u`).
+const WALK = 42        // walk speed, matched to the 0.42 s stride
+const WRAP = 4.2       // seconds spent wrapping prey
+const EAT = 2.6        // seconds spent eating
+const BITES = 6
+const BUG_EVERY = 30   // a bug every 30 s
+const FLY_SPEED = 260
+const IMPACT = 26      // web shake when a bug hits
+const NEAR_SIGMA = 95  // the shake stays around the catch (soft falloff)
+const SPOKES = 14
+const ANG = Array.from({ length: SPOKES }, (_, i) => (i / SPOKES) * Math.PI * 2 + 0.2)
+const RINGS = []
+for (let r = 14; r < 300; r += 11 + r * 0.07) RINGS.push(r)
+const TEN_SPOKE = 8    // the spoke at about 10 o'clock (-143 deg from the hub)
+
+// ---------------------------------------------------------------- spider drawing (same as the app version)
+const LEGS = [
+  [[-3, -5], [-9, -12.5], [-12.5, -19.5], [-13.5, -26]],
+  [[-3.6, -3.6], [-11, -7.5], [-17, -10.5], [-21.5, -14.5]],
+  [[-3.6, -2], [-11, 1.5], [-16, 6.5], [-19.5, 11]],
+  [[-3, -0.5], [-9, 6.5], [-12, 15.5], [-13, 23]],
+]
+const mirrorLeg = leg => leg.map(([x, y]) => [-x, y])
+const legD = ([h, k, a, t]) => `M${f1(h[0])},${f1(h[1])}L${f1(k[0])},${f1(k[1])}L${f1(a[0])},${f1(a[1])}L${f1(t[0])},${f1(t[1])}`
+const pose = (leg, deg, reach) => {
+  const [h] = leg
+  const share = [0, 0.6, 0.85, 1]
+  return leg.map(([x, y], j) => {
+    const r = (deg * share[j] * Math.PI) / 180
+    const dx = (x - h[0]) * (j ? reach : 1)
+    const dy = (y - h[1]) * (j ? reach : 1)
+    return [h[0] + dx * Math.cos(r) - dy * Math.sin(r), h[1] + dx * Math.sin(r) + dy * Math.cos(r)]
+  })
+}
+// A leg set that steps with the given stride (seconds). Tetrapod gait: L1 R2 L3 R4, then the rest.
+const legSet = (stride, moving) =>
+  LEGS.flatMap((leg, i) =>
+    [false, true].map(right => {
+      const rest = legD(right ? mirrorLeg(leg) : leg)
+      if (!moving) return `<path class="leg" d="${rest}"/>`
+      const p = (deg, reach) => {
+        const q = pose(leg, deg, reach)
+        return legD(right ? mirrorLeg(q) : q)
+      }
+      const lag = (i % 2 === 0) !== right ? 0 : stride / 2
+      const back = p(-11, 1)
+      const values = [back, p(11, 1), p(0, 0.82), back].join(';')
+      return `<path class="leg" d="${rest}"><animate attributeName="d" dur="${stride}s" begin="-${lag.toFixed(3)}s" repeatCount="indefinite" values="${values}" keyTimes="0;.62;.8;1"/></path>`
+    }),
+  ).join('')
+const PARTS = `<path d="M-1.6,-8.3Q-2.6,-11 -3.6,-10.2M1.6,-8.3Q2.6,-11 3.6,-10.2" class="palp"/>
+<ellipse cx="-1" cy="-8.4" rx="1" ry="1.5" class="chel"/><ellipse cx="1" cy="-8.4" rx="1" ry="1.5" class="chel"/>
+<ellipse cx="0" cy="-3.2" rx="4.1" ry="4.8" class="ceph"/>
+<path d="M0,-3.2L0,-6.5M0,-3.2L-2.8,-1M0,-3.2L2.8,-1M0,-3.2L-3,-4.5M0,-3.2L3,-4.5" class="groove"/>
+<circle cx="-.9" cy="-6.6" r=".55" class="eye"/><circle cx=".9" cy="-6.6" r=".55" class="eye"/>
+<circle cx="-2" cy="-6.1" r=".4" class="eye"/><circle cx="2" cy="-6.1" r=".4" class="eye"/>
+<ellipse cx="0" cy="9" rx="5.6" ry="7.8" class="abd"/>
+<path d="M0,3.2L0,15.5" class="stripe"/>
+<path d="M-3,6.5L0,8.2L3,6.5M-3.4,9.5L0,11.2L3.4,9.5M-2.8,12.5L0,14L2.8,12.5" class="chevron"/>`
+// Gaits: each has its own leg set with its own stride, so the legs never fall out of step.
+const GAITS = { walk: 0.42, trot: 0.22, run: 0.14, flail: 0.09 }
+const SPIDER = Object.entries(GAITS).map(([k, s]) => `<g id="g-${k}" style="display:none">${legSet(s, true)}</g>`).join('') +
+  `<g id="g-rest">${legSet(0, false)}</g>` + PARTS
+const SPIDER_STATIC = legSet(0, false) + PARTS
+
+// ---------------------------------------------------------------- bugs: rough shapes, five kinds, rarer as they get bigger
+const TYPES = [
+  { k: 'fruit', w: 36, food: 1, size: 1.7,
+    svg: '<ellipse class="wing" cx="-3.2" cy="-1.2" rx="3" ry="1.5"/><ellipse class="wing" cx="3.2" cy="-1.2" rx="3" ry="1.5"/><ellipse rx="2.2" ry="3.4" fill="#e6d3a0"/><circle cy="-3" r="1.4" fill="#c9553d"/>' },
+  { k: 'mosquito', w: 30, food: 1, size: 1.9,
+    svg: '<path d="M-1,0L-6,6M1,0L6,6M0,1L0,9" stroke="#c9c9c9" stroke-width=".7" fill="none"/><ellipse class="wing" cx="-3.6" cy="-1" rx="4.4" ry="1"/><ellipse class="wing" cx="3.6" cy="-1" rx="4.4" ry="1"/><ellipse rx="1.4" ry="5" fill="#d2d2d2"/>' },
+  { k: 'fly', w: 20, food: 2, size: 2,
+    svg: '<ellipse class="wing" cx="-2.2" cy="-1.4" rx="2.4" ry="1.3"/><ellipse class="wing" cx="2.2" cy="-1.4" rx="2.4" ry="1.3"/><circle r="2.1" fill="#e6e6e6"/>' },
+  { k: 'moth', w: 10, food: 4, size: 1.6,
+    svg: '<ellipse class="wing mw" cx="-6.5" cy="-1" rx="6.5" ry="4"/><ellipse class="wing mw" cx="6.5" cy="-1" rx="6.5" ry="4"/><ellipse rx="1.8" ry="5" fill="#b8b0a0"/>' },
+  { k: 'firefly', w: 4, food: 6, size: 1.7,
+    svg: '<circle class="glow" cy="4" r="9" style="opacity:.2"/><ellipse class="wing" cx="-2.6" cy="-1" rx="2.6" ry="1.2"/><ellipse class="wing" cx="2.6" cy="-1" rx="2.6" ry="1.2"/><ellipse rx="1.9" ry="4" fill="#8a8a6a"/><circle cy="4" r="2.6" fill="#e6ff8a"/>' },
+]
+const pickType = () => {
+  let r = Math.random() * TYPES.reduce((s, t) => s + t.w, 0)
+  for (const t of TYPES) if ((r -= t.w) < 0) return t
+  return TYPES[0]
+}
+
+// ---------------------------------------------------------------- scene
+const stage = document.getElementById('stage')
+stage.innerHTML = `<svg id="sv" xmlns="http://www.w3.org/2000/svg" preserveAspectRatio="none">
+<g id="shellL"></g><g id="webL"></g><g id="preyL"></g>
+<path id="thread" class="thread" d="" style="display:none"/>
+<g id="jam"><g id="spG">${SPIDER}</g><text id="label" class="name">James</text></g>
+</svg>`
+const $ = id => document.getElementById(id)
+const sv = $('sv'), webL = $('webL'), preyL = $('preyL'), shellL = $('shellL')
+const spG = $('spG'), label = $('label'), threadEl = $('thread')
+const NS = 'http://www.w3.org/2000/svg'
+const svgEl = (tag, attrs, parent) => {
+  const e = document.createElementNS(NS, tag)
+  for (const k in attrs) e.setAttribute(k, attrs[k])
+  if (parent) parent.appendChild(e)
+  return e
+}
+
+let W = 0, H = 0, u = 1
+let hub = [0, 0]
+let dt = 1 / 60
+let time = 0
+
+// ---------------------------------------------------------------- web strands
+const strands = []
+const spokeRank = Array.from({ length: SPOKES }, (_, i) => {
+  const d = Math.min(Math.abs(i - TEN_SPOKE), SPOKES - Math.abs(i - TEN_SPOKE))
+  return d * 2 + (i > TEN_SPOKE ? 1 : 0)
+})
+for (let i = 0; i < SPOKES; i++) strands.push({ kind: 'spoke', i, k: -1, state: 0, p: 0, dir: 0, hid: true, el: svgEl('line', { class: 'radial' }, webL) })
+for (let k = 0; k < RINGS.length; k++) for (let i = 0; i < SPOKES; i++) strands.push({ kind: 'ring', i, k, state: 0, p: 0, dir: 0, hid: true, el: svgEl('line', { class: 'ringl' }, webL) })
+strands.forEach(s => (s.el.style.visibility = 'hidden'))
+
+const ringPt = (k, i) => {
+  const rr = RINGS[k] * (1 + 0.06 * Math.sin(i * 2.3 + k)) * u
+  return [hub[0] + Math.cos(ANG[i]) * rr, hub[1] + Math.sin(ANG[i]) * rr]
+}
+const inRect = (x, y, m) => x >= m && x <= W - m && y >= m && y <= H - m
+const strandPt = (s, t) => [s.ax + (s.bx - s.ax) * t, s.ay + (s.by - s.ay) * t]
+const builtOnScreen = () => strands.filter(s => s.state === 1 && (inRect(s.ax, s.ay, 40 * u) || inRect(s.bx, s.by, 40 * u)) && inRect(...strandPt(s, 0.5), 40 * u))
+
+// ---------------------------------------------------------------- web shake (local, soft falloff)
+const jigs = []
+const addJig = (x, y, dx, dy, amp) => jigs.push({ x, y, dx, dy, amp, t: 0 })
+const disp = (x, y) => {
+  let ox = 0, oy = 0
+  const sg = NEAR_SIGMA * u
+  for (const j of jigs) {
+    const d2 = (x - j.x) ** 2 + (y - j.y) ** 2
+    const m = j.amp * Math.exp(-d2 / (2 * sg * sg)) * Math.exp(-2.6 * j.t) * Math.cos(2 * Math.PI * 3.3 * j.t)
+    ox += j.dx * m
+    oy += j.dy * m
+  }
+  return [ox, oy]
+}
+const drawStrand = s => {
+  if (s.state !== 1 && s.p <= 0) {
+    if (!s.hid) { s.el.style.visibility = 'hidden'; s.hid = true }
+    return
+  }
+  if (s.hid) { s.el.style.visibility = 'visible'; s.hid = false }
+  let x1, y1, x2, y2
+  if (s.dir === 0) { x1 = s.ax; y1 = s.ay; x2 = s.ax + (s.bx - s.ax) * s.p; y2 = s.ay + (s.by - s.ay) * s.p }
+  else { x1 = s.bx; y1 = s.by; x2 = s.bx + (s.ax - s.bx) * s.p; y2 = s.by + (s.ay - s.by) * s.p }
+  if (jigs.length) {
+    const a = disp(x1, y1), b = disp(x2, y2)
+    x1 += a[0]; y1 += a[1]; x2 += b[0]; y2 += b[1]
+  }
+  s.el.setAttribute('x1', f1(x1)); s.el.setAttribute('y1', f1(y1))
+  s.el.setAttribute('x2', f1(x2)); s.el.setAttribute('y2', f1(y2))
+}
+let dirtyAll = true
+
+// ---------------------------------------------------------------- layout (same proportions as the app version, scaled by u)
+const layout = () => {
+  W = stage.clientWidth || innerWidth
+  H = stage.clientHeight || innerHeight
+  u = clamp(Math.min(W / 1600, H / 1000), 0.6, 1.3)
+  sv.setAttribute('viewBox', `0 0 ${W} ${H}`)
+  hub = [W - 300 * u, H - 50 * u]
+  for (const s of strands) {
+    if (s.kind === 'spoke') {
+      s.ax = hub[0]; s.ay = hub[1]
+      s.bx = hub[0] + Math.cos(ANG[s.i]) * 330 * u; s.by = hub[1] + Math.sin(ANG[s.i]) * 330 * u
+    } else {
+      const a = ringPt(s.k, s.i), b = ringPt(s.k, (s.i + 1) % SPOKES)
+      s.ax = a[0]; s.ay = a[1]; s.bx = b[0]; s.by = b[1]
+    }
+    // Strands that lie wholly off screen need no weaving: they count as built.
+    if (s.state !== 1 && !inRect(s.ax, s.ay, 0) && !inRect(s.bx, s.by, 0)) { s.state = 1; s.p = 1; s.dir = 0 }
+  }
+  label.setAttribute('font-size', f1(13 * clamp(u, 0.85, 1.1)))
+  dirtyAll = true
+  if (typeof J !== 'undefined') clampJ()
+}
+
+// ---------------------------------------------------------------- James
+const J = { x: 0, y: 0, ang: 0, speed: 0, twist: 0, lunge: 0, scale: 1, lock: 0, mode: 'idle' }
+const bounds = () => 24 * u
+const clampJ = () => {
+  const m = bounds()
+  J.x = clamp(J.x, m, W - m)
+  J.y = clamp(J.y, m, H - m)
+}
+let gait = 'rest'
+const gaitEls = { rest: $('g-rest') }
+for (const k in GAITS) gaitEls[k] = $('g-' + k)
+const setGait = g => {
+  if (g === gait) return
+  gait = g
+  for (const k in gaitEls) gaitEls[k].style.display = k === g ? '' : 'none'
+}
+const resetPose = () => { J.twist = 0; J.lunge = 0; J.scale = 1; J.lock = 0; J.speed = 0 }
+
+// ---------------------------------------------------------------- persistence (level and food only; every access guarded)
+const KEY = 'james:v1'
+let level = 1, food = 0
+try {
+  const s = JSON.parse(localStorage.getItem(KEY) || '{}')
+  if (Number.isFinite(s.level) && s.level >= 1) level = Math.floor(s.level)
+  if (Number.isFinite(s.food) && s.food >= 0) food = s.food
+} catch (e) { /* private window or blocked storage: start fresh */ }
+const save = () => { try { localStorage.setItem(KEY, JSON.stringify({ level, food })) } catch (e) { /* ignore */ } }
+const need = l => 12 + 3 * l
+let moltDue = food >= need(level)
+
+// ---------------------------------------------------------------- cursor
+const cur = { x: 0, y: 0, speed: 0, last: -99, present: false, down: false, moved: false, lastEv: 0, travel: 0, downAt: 0, startX: 0, startY: 0 }
+const cool = { startle: 0, stalk: 0, pounce: 0 }
+let held = false
+let tearing = false
+
+// ---------------------------------------------------------------- bugs
+const bugs = []
+const bugPos = b => {
+  if (b.state === 'stuck') {
+    const [x, y] = strandPt(b.strand, b.su)
+    if (jigs.length) { const d = disp(x, y); return [x + d[0], y + d[1]] }
+    return [x, y]
+  }
+  return [b.x, b.y]
+}
+const makeBug = (type, x, y) => {
+  const g = svgEl('g', {}, preyL)
+  const silk = svgEl('ellipse', { class: 'silkb', rx: f1(6.5 * u), ry: f1(8.5 * u) }, g)
+  const rot = svgEl('g', {}, g)
+  const buzz = svgEl('g', { class: 'buzz' }, rot)
+  const shape = svgEl('g', { transform: `scale(${f2(type.size * u)})` }, buzz)
+  shape.innerHTML = type.svg
+  return { type, x, y, g, silk, rot, shape, hd: 0, state: 'fly', age: 0, claimed: false, flyOp: 1, silkOp: 0, silkScale: 1, nextTwitch: 2.2, wrapT: -1 }
+}
+const removeBug = b => {
+  b.g.remove()
+  const i = bugs.indexOf(b)
+  if (i >= 0) bugs.splice(i, 1)
+}
+const spawnBug = (key, mode) => {
+  const type = key ? TYPES.find(t => t.k === key) || pickType() : pickType()
+  const cands = builtOnScreen()
+  if (!mode) mode = cands.length && Math.random() < 0.8 ? 'web' : 'ground'
+  if (mode === 'web' && !cands.length) mode = 'ground'
+  let strand = null, su = 0, tx, ty
+  if (mode === 'web') {
+    const pref = cands.filter(s => {
+      const mx = (s.ax + s.bx) / 2 - hub[0], my = (s.ay + s.by) / 2 - hub[1]
+      return Math.abs(wrap180((Math.atan2(my, mx) * 180) / Math.PI + 143)) < 42 && Math.hypot(mx, my) > 60 * u
+    })
+    strand = pick(pref.length ? pref : cands)
+    su = rnd(0.3, 0.7)
+    ;[tx, ty] = strandPt(strand, su)
+  } else {
+    const m = 50 * u
+    tx = clamp(hub[0] + rnd(-480, -140) * u, m, W - m)
+    ty = clamp(hub[1] + rnd(-480, -100) * u, m, H - m)
+  }
+  const side = pick(['top', 'left', 'right'])
+  const off = 50 * u
+  const sx = side === 'top' ? rnd(0, W) : side === 'left' ? -off : W + off
+  const sy = side === 'top' ? -off : rnd(0, H * 0.7)
+  const b = makeBug(type, sx, sy)
+  Object.assign(b, { mode, strand, su, sx, sy, tx, ty, t: 0, dur: Math.hypot(tx - sx, ty - sy) / (FLY_SPEED * u), ph: rnd(0, 6) })
+  b.hd = hdg(sx, sy, tx, ty)
+  bugs.push(b)
+  return b
+}
+const updateBugs = () => {
+  for (const b of bugs.slice()) {
+    b.age += dt
+    if (b.state === 'fly') {
+      b.t += dt
+      if (b.mode === 'web') [b.tx, b.ty] = strandPt(b.strand, b.su)
+      const p = Math.min(1, b.t / b.dur)
+      const len = Math.hypot(b.tx - b.sx, b.ty - b.sy) || 1
+      const px = -(b.ty - b.sy) / len, py = (b.tx - b.sx) / len
+      const wob = (Math.sin(b.t * 7.3 + b.ph) * 0.6 + Math.sin(b.t * 12.9) * 0.4) * 26 * u * (1 - p)
+      const nx = b.sx + (b.tx - b.sx) * p + px * wob
+      const ny = b.sy + (b.ty - b.sy) * p + py * wob
+      if (nx !== b.x || ny !== b.y) b.hd += clamp(wrap180(hdg(b.x, b.y, nx, ny) - b.hd), -900 * dt, 900 * dt)
+      b.x = nx; b.y = ny
+      if (p >= 1) {
+        b.age = 0
+        if (b.mode === 'web') {
+          b.state = 'stuck'
+          const ux = (b.tx - b.sx) / len, uy = (b.ty - b.sy) / len
+          addJig(b.tx, b.ty, ux, uy, IMPACT * u)
+        } else { b.state = 'landed'; b.x = b.tx; b.y = b.ty }
+      }
+    } else if (b.state === 'stuck') {
+      // Struggles in the web: jerks right after the catch, nearly still once he starts wrapping.
+      if (b.wrapT < 0 || b.wrapT < WRAP * 0.4) {
+        b.nextTwitch -= dt
+        if (b.age > 2.1 && b.nextTwitch <= 0) {
+          const a = rnd(0, Math.PI * 2), amp = (b.wrapT < 0 ? 10 : 1) * u * rnd(0.5, 1)
+          const [x, y] = bugPos(b)
+          addJig(x, y, Math.cos(a), Math.sin(a), amp)
+          b.nextTwitch = rnd(0.28, 0.73)
+        }
+      }
+    } else if (b.state === 'landed') {
+      if (!b.claimed && b.age > 60) { b.state = 'escape'; b.t = 0; b.ex = Math.random() < 0.5 ? -80 * u : W + 80 * u; b.ey = rnd(0, H * 0.5) }
+    } else if (b.state === 'escape') {
+      b.t += dt
+      const [x, y] = [b.x, b.y]
+      const ex = b.ex ?? W / 2, ey = b.ey ?? -80 * u
+      const d = Math.hypot(ex - x, ey - y) || 1
+      b.hd += clamp(wrap180(hdg(x, y, ex, ey) - b.hd), -700 * dt, 700 * dt)
+      b.x += ((ex - x) / d) * 300 * u * dt
+      b.y += ((ey - y) / d) * 300 * u * dt
+      if (d < 20 * u || b.t > 8) { removeBug(b); continue }
+    }
+    const [x, y] = bugPos(b)
+    b.g.setAttribute('transform', `translate(${f1(x)} ${f1(y)})`)
+    b.rot.setAttribute('transform', `rotate(${f1(b.state === 'stuck' || b.state === 'landed' ? b.hd : b.hd)})`)
+    b.shape.style.opacity = b.flyOp
+    b.silk.style.opacity = b.silkOp
+    b.silk.setAttribute('transform', `scale(${f2(b.silkScale)})`)
+  }
+}
+// Called when a strand is torn: a bug that was only stuck (not yet wrapped) tears free and flies off.
+const releaseBugsOn = s => {
+  for (const b of bugs) {
+    if (b.state === 'stuck' && b.strand === s && b.wrapT < 0) {
+      const [x, y] = bugPos(b)
+      b.x = x; b.y = y
+      b.state = 'escape'; b.t = 0
+      b.ex = Math.random() < 0.5 ? -80 * u : W + 80 * u; b.ey = -80 * u
+    }
+  }
+}
+const bugReady = () => bugs.find(b => (b.state === 'stuck' || b.state === 'landed') && !b.claimed && b.age >= 0.8) || null
+
+// ---------------------------------------------------------------- molt shells (fade away)
+const shells = []
+const addShell = (x, y, ang) => {
+  const g = svgEl('g', { transform: `translate(${f1(x)} ${f1(y)}) rotate(${f1(ang)}) scale(${f2(0.95 * u)})` }, shellL)
+  g.innerHTML = SPIDER_STATIC
+  g.style.opacity = 0.5
+  shells.push({ g, t: 0 })
+}
+const updateShells = () => {
+  for (const s of shells.slice()) {
+    s.t += dt
+    s.g.style.opacity = f2(Math.max(0, 0.5 * (1 - s.t / 7)))
+    if (s.t >= 7) { s.g.remove(); shells.splice(shells.indexOf(s), 1) }
+  }
+}
+
+// ---------------------------------------------------------------- behaviour (generators advance one step per frame)
+function* wait(s) { let t = 0; while (t < s) { t += dt; yield } }
+function* tween(dur, fn) {
+  let t = 0
+  while (t < dur) { t += dt; fn(clamp(t / dur, 0, 1)); yield }
+  fn(1)
+}
+function* turnTo(target, rate = 420) {
+  while (Math.abs(wrap180(target - J.ang)) > 2) {
+    J.ang += clamp(wrap180(target - J.ang), -rate * dt, rate * dt)
+    yield
+  }
+}
+function* goTo(tgt, o = {}) {
+  const sp = o.speed ?? WALK * u, turn = o.turn ?? 360, acc = o.acc ?? Math.max(sp * 3, 140 * u)
+  const g = o.gait ?? 'walk', stop = o.stop ?? 2 * u
+  for (;;) {
+    if (o.until && o.until()) break
+    const [x, y] = typeof tgt === 'function' ? tgt() : tgt
+    const d = Math.hypot(x - J.x, y - J.y)
+    if (d <= stop + 0.5) break
+    const want = hdg(J.x, J.y, x, y)
+    J.ang += clamp(wrap180(want - J.ang), -turn * dt, turn * dt)
+    const err = wrap180(want - J.ang)
+    setGait(g)
+    const target = Math.abs(err) > 70 ? 0 : sp * Math.max(0, Math.cos(rad(err)))
+    J.speed += clamp(target - J.speed, -acc * dt, acc * dt)
+    const step = Math.min(J.speed * dt, d - stop)
+    if (step > 0) { J.x += Math.sin(rad(J.ang)) * step; J.y -= Math.cos(rad(J.ang)) * step }
+    clampJ()
+    yield
+  }
+  J.speed = 0
+}
+const randomWebPoint = () => {
+  const c = builtOnScreen().filter(s => s.kind === 'spoke' || s.k > 2)
+  if (!c.length) return null
+  const s = pick(c)
+  return strandPt(s, rnd(0.3, 0.7))
+}
+
+function* wander() {
+  J.mode = 'idle'
+  const m = 70 * u
+  let p = Math.random() < 0.3 ? randomWebPoint() : null
+  if (!p) p = [rnd(m, W - m), rnd(m, H - m)]
+  yield* goTo(p, { speed: WALK * u, gait: 'walk', until: () => !!bugReady() })
+  if (Math.random() < 0.5) { setGait('rest'); yield* wait(rnd(1, 3.5)) }
+}
+
+const clipT = (S, E) => {
+  const m = bounds()
+  let t = 1
+  const dx = E[0] - S[0], dy = E[1] - S[1]
+  if (dx > 0 && E[0] > W - m) t = Math.min(t, (W - m - S[0]) / dx)
+  if (dx < 0 && E[0] < m) t = Math.min(t, (m - S[0]) / dx)
+  if (dy > 0 && E[1] > H - m) t = Math.min(t, (H - m - S[1]) / dy)
+  if (dy < 0 && E[1] < m) t = Math.min(t, (m - S[1]) / dy)
+  return clamp(t, 0.02, 1)
+}
+const nextStrand = () => {
+  let best = null, bs = Infinity
+  for (const s of strands) {
+    if (s.state === 1) continue
+    const stage = s.kind === 'spoke' ? spokeRank[s.i] * 0.01 : 1 + s.k
+    const d = Math.min(Math.hypot(J.x - s.ax, J.y - s.ay), Math.hypot(J.x - s.bx, J.y - s.by))
+    const sc = stage * 1e6 + d
+    if (sc < bs) { bs = sc; best = s }
+  }
+  return best
+}
+function* weave(s) {
+  J.mode = 'idle'
+  const dA = Math.hypot(J.x - s.ax, J.y - s.ay), dB = Math.hypot(J.x - s.bx, J.y - s.by)
+  let S = dA <= dB ? [s.ax, s.ay] : [s.bx, s.by]
+  let E = dA <= dB ? [s.bx, s.by] : [s.ax, s.ay]
+  let dir = dA <= dB ? 0 : 1
+  const m = bounds()
+  if (!inRect(S[0], S[1], m)) {
+    ;[S, E] = [E, S]; dir = 1 - dir
+    if (!inRect(S[0], S[1], m)) { s.state = 1; s.p = 1; s.dir = 0; drawStrand(s); return }
+  }
+  yield* goTo(S, { speed: 340 * u, gait: 'run', stop: 2 * u, turn: 900, acc: 1500 * u, until: () => !!bugReady() })
+  if (bugReady()) return
+  s.dir = dir; s.state = 0; s.p = 0
+  const tEnd = clipT(S, E)
+  const len = Math.hypot(E[0] - S[0], E[1] - S[1]) * tEnd
+  const hd = hdg(S[0], S[1], E[0], E[1])
+  yield* turnTo(hd, 900)
+  J.ang = hd; J.x = S[0]; J.y = S[1]
+  setGait('run')
+  let walked = 0
+  while (walked < len) {
+    if (bugReady()) return
+    walked = Math.min(len, walked + 340 * u * dt)
+    J.x = S[0] + Math.sin(rad(hd)) * walked
+    J.y = S[1] - Math.cos(rad(hd)) * walked
+    s.p = (tEnd * walked) / len
+    drawStrand(s)
+    yield
+  }
+  s.p = 1; s.state = 1
+  drawStrand(s)
+}
+
+function* hunt(b) {
+  b.claimed = true
+  J.mode = 'hunt'
+  const ok = () => bugs.includes(b) && (b.state === 'stuck' || b.state === 'landed')
+  try {
+    if (b.state === 'stuck') {
+      yield* goTo(() => bugPos(b), { speed: 110 * u, gait: 'trot', stop: 13 * u, turn: 600, until: () => !ok() })
+      if (!ok()) return
+      J.lock = 1
+      yield* turnTo(hdg(J.x, J.y, ...bugPos(b)), 600)
+      // Wrap: turn the prey back and forth while silk builds up.
+      setGait('walk')
+      const base = J.ang
+      const kf = [0, 22, -22, 22, -22, 22, -22, 0]
+      const seg = WRAP / 7
+      let wt = 0
+      b.wrapT = 0
+      for (let k = 0; k < 7; k++) {
+        let t = 0
+        while (t < seg) {
+          t += dt; wt += dt; b.wrapT = wt
+          J.twist = kf[k] + (kf[k + 1] - kf[k]) * sine(clamp(t / seg, 0, 1))
+          b.silkOp = 0.9 * Math.min(1, wt / WRAP)
+          b.flyOp = 1 - Math.min(1, wt / (WRAP * 0.8))
+          if (!ok()) return
+          yield
+        }
+      }
+      J.twist = 0; J.ang = base
+    } else {
+      yield* goTo(() => bugPos(b), { speed: 110 * u, gait: 'trot', stop: 70 * u, turn: 600, until: () => !ok() })
+      if (!ok()) return
+      J.lock = 1
+      yield* turnTo(hdg(J.x, J.y, ...bugPos(b)), 700)
+      setGait('rest')
+      yield* tween(0.4, e => (J.scale = 1 - 0.13 * e))
+      yield* goTo(() => bugPos(b), { speed: 520 * u, gait: 'run', stop: 10 * u, turn: 1400, acc: 5000 * u })
+      J.scale = 1
+      b.flyOp = 0
+    }
+    // Eat: legs still, head dips into the bundle again and again, twisting a little.
+    setGait('rest')
+    let et = 0
+    const bite = EAT / BITES
+    for (let i = 0; i < BITES; i++) {
+      const tw = i % 2 ? -15 : 15
+      let t = 0
+      while (t < bite * 0.35) {
+        t += dt; et += dt
+        const e = sine(clamp(t / (bite * 0.35), 0, 1))
+        J.lunge = 10 * u * e; J.twist = tw * e
+        b.silkOp = 0.9 * (1 - et / EAT); b.silkScale = 1 - 0.7 * (et / EAT)
+        yield
+      }
+      t = 0
+      while (t < bite * 0.65) {
+        t += dt; et += dt
+        const e = sine(clamp(t / (bite * 0.65), 0, 1))
+        J.lunge = 10 * u * (1 - e); J.twist = tw * (1 - e)
+        b.silkOp = 0.9 * Math.max(0, 1 - et / EAT); b.silkScale = Math.max(0.3, 1 - 0.7 * (et / EAT))
+        yield
+      }
+    }
+    J.lunge = 0; J.twist = 0
+    removeBug(b)
+    food += b.type.food
+    save()
+    if (food >= need(level)) moltDue = true
+  } finally {
+    if (bugs.includes(b)) b.claimed = false
+    resetPose()
+  }
+}
+
+function* molt() {
+  J.mode = 'molt'
+  moltDue = false
+  try {
+    const pt = randomWebPoint()
+    if (pt) yield* goTo(pt, { speed: 70 * u, gait: 'trot' })
+    J.lock = 1
+    setGait('rest')
+    yield* tween(2.4, e => (J.twist = Math.sin(e * 44) * 4))
+    J.twist = 0
+    addShell(J.x, J.y, J.ang)
+    const fx = Math.sin(rad(J.ang)), fy = -Math.cos(rad(J.ang))
+    yield* tween(2.6, e => { J.lunge = 26 * u * sine(e); J.scale = 1 + 0.14 * Math.sin(Math.PI * e) })
+    J.x += fx * 26 * u; J.y += fy * 26 * u
+    J.lunge = 0; J.scale = 1
+    clampJ()
+    yield* wait(1.2)
+    food = Math.max(0, food - need(level))
+    level += 1
+    save()
+    if (food >= need(level)) moltDue = true
+  } finally {
+    resetPose()
+  }
+}
+
+function* startleSeq(fx, fy) {
+  setGait('rest'); J.speed = 0
+  const away = hdg(fx, fy, J.x, J.y)
+  yield* tween(0.15, e => (J.scale = 1 - 0.1 * e))
+  J.scale = 1
+  const m = bounds() * 2
+  let tx = J.x, ty = J.y
+  for (let tries = 0; tries < 6; tries++) {
+    const a = away + (tries ? rnd(-90, 90) : rnd(-30, 30))
+    const d = rnd(150, 230) * u
+    tx = clamp(J.x + Math.sin(rad(a)) * d, m, W - m)
+    ty = clamp(J.y - Math.cos(rad(a)) * d, m, H - m)
+    if (Math.hypot(tx - J.x, ty - J.y) > 70 * u) break
+  }
+  yield* goTo([tx, ty], { speed: 300 * u, gait: 'run', turn: 1200, acc: 3200 * u })
+  setGait('rest')
+  yield* wait(rnd(0.7, 1.4))
+}
+function* startleBrain(fx, fy) { J.mode = 'startle'; yield* startleSeq(fx, fy) }
+function* lookBrain(x, y) {
+  J.mode = 'look'
+  setGait('rest'); J.speed = 0
+  yield* wait(0.25)
+  yield* turnTo(hdg(J.x, J.y, x, y), 500)
+  yield* wait(1)
+}
+function* stalkBrain() {
+  J.mode = 'stalk'
+  try {
+    for (;;) {
+      if (!cur.present) break
+      const d = Math.hypot(cur.x - J.x, cur.y - J.y)
+      if (cur.speed > 650 && d < 260 * u) { cool.stalk = time + 5; yield* startleSeq(cur.x, cur.y); return }
+      if (time - cur.last > 2.2 && d > 100 * u) break
+      const want = hdg(J.x, J.y, cur.x, cur.y)
+      const err = wrap180(want - J.ang)
+      J.ang += clamp(err, -330 * dt, 330 * dt)
+      if (d > 95 * u) {
+        if (Math.abs(err) < 35) {
+          setGait('walk')
+          J.x += Math.sin(rad(J.ang)) * 58 * u * dt
+          J.y -= Math.cos(rad(J.ang)) * 58 * u * dt
+          clampJ()
+        } else setGait('rest')
+      } else {
+        // Crouch, then pounce on the cursor.
+        setGait('rest')
+        yield* tween(0.3, e => (J.scale = 1 - 0.14 * e))
+        yield* wait(0.35)
+        if (cur.speed > 650) { J.scale = 1; cool.stalk = time + 5; yield* startleSeq(cur.x, cur.y); return }
+        const tx = cur.x, ty = cur.y
+        J.scale = 1
+        cool.pounce = time + 1.8
+        yield* goTo([tx, ty], { speed: 560 * u, gait: 'run', stop: 10 * u, turn: 1400, acc: 5000 * u })
+        setGait('rest')
+        yield* wait(0.5)
+        yield* turnTo(J.ang + rnd(-40, 40), 300)
+        yield* wait(0.4)
+        break
+      }
+      yield
+    }
+  } finally {
+    cool.stalk = Math.max(cool.stalk, time + 7)
+  }
+}
+function* heldBrain() {
+  J.mode = 'held'; J.lock = 2
+  setGait('flail'); J.speed = 0
+  threadEl.style.display = ''
+  let t = 0
+  while (cur.down && held) {
+    t += dt
+    const m = bounds()
+    const tx = clamp(cur.x, m, W - m), ty = clamp(cur.y + 42 * u, m, H - m)
+    J.x += (tx - J.x) * Math.min(1, dt * 12)
+    J.y += (ty - J.y) * Math.min(1, dt * 12)
+    J.ang = Math.sin(t * 3.1) * 18
+    J.twist = Math.sin(t * 23) * 14 + Math.sin(t * 9) * 6
+    threadEl.setAttribute('d', `M${f1(cur.x)},${f1(cur.y)}L${f1(J.x)},${f1(J.y - 6 * u)}`)
+    yield
+  }
+  held = false
+  threadEl.style.display = 'none'
+  J.twist = 0; J.lock = 1 // dazed, then scurries off: ignore the cursor until done
+  setGait('rest')
+  yield* wait(0.5)
+  cool.startle = time + 3
+  yield* startleSeq(cur.x, cur.y)
+}
+
+function* idleBrain() {
+  for (;;) {
+    J.mode = 'idle'
+    const b = bugReady()
+    if (b) yield* hunt(b)
+    else if (moltDue) yield* molt()
+    else {
+      const s = nextStrand()
+      if (s) yield* weave(s)
+      else yield* wander()
+    }
+    yield
+  }
+}
+
+let brain = idleBrain()
+let pending = null
+
+const react = () => {
+  if (pending || held || !cur.present || cur.down || J.lock > 0) return
+  const d = Math.hypot(cur.x - J.x, cur.y - J.y)
+  if (cur.speed > 650 && d < 220 * u && time > cool.startle && time > cool.pounce) {
+    cool.startle = time + 3.5
+    pending = startleBrain(cur.x, cur.y)
+    return
+  }
+  if (J.mode !== 'stalk' && J.mode !== 'startle' && J.mode !== 'look' && time > cool.stalk && d < 520 * u && cur.speed > 6 && cur.speed < 280 && time - cur.last < 0.7) {
+    pending = stalkBrain()
+  }
+}
+
+// ---------------------------------------------------------------- pointer input
+const stagePos = e => {
+  const r = stage.getBoundingClientRect()
+  return [e.clientX - r.left, e.clientY - r.top]
+}
+const segHit = (x1, y1, x2, y2, x3, y3, x4, y4) => {
+  const d = (x2 - x1) * (y4 - y3) - (y2 - y1) * (x4 - x3)
+  if (Math.abs(d) < 1e-9) return false
+  const t = ((x3 - x1) * (y4 - y3) - (y3 - y1) * (x4 - x3)) / d
+  const s = ((x3 - x1) * (y2 - y1) - (y3 - y1) * (x2 - x1)) / d
+  return t >= 0 && t <= 1 && s >= 0 && s <= 1
+}
+const tear = (x1, y1, x2, y2) => {
+  for (const s of strands) {
+    if (s.state !== 1) continue
+    if (!inRect(s.ax, s.ay, 0) && !inRect(s.bx, s.by, 0)) continue
+    if (segHit(x1, y1, x2, y2, s.ax, s.ay, s.bx, s.by)) {
+      s.state = 0; s.p = 0
+      drawStrand(s)
+      releaseBugsOn(s)
+    }
+  }
+}
+stage.addEventListener('pointerdown', e => {
+  const [x, y] = stagePos(e)
+  cur.x = x; cur.y = y; cur.present = true; cur.down = true; cur.travel = 0
+  cur.startX = x; cur.startY = y; cur.downAt = performance.now()
+  try { stage.setPointerCapture(e.pointerId) } catch (err) { /* ignore */ }
+  if (Math.hypot(x - J.x, y - J.y) < 40 * u) { held = true; tearing = false; pending = heldBrain() }
+  else tearing = true
+})
+stage.addEventListener('pointermove', e => {
+  const [x, y] = stagePos(e)
+  const now = performance.now()
+  const dtm = Math.max(8, now - cur.lastEv) / 1000
+  const step = Math.hypot(x - cur.x, y - cur.y)
+  cur.speed = cur.speed * 0.6 + (step / dtm) * 0.4
+  if (cur.down && tearing && step > 0) tear(cur.x, cur.y, x, y)
+  if (cur.down) cur.travel += step
+  cur.x = x; cur.y = y; cur.lastEv = now; cur.last = time; cur.moved = true; cur.present = true
+})
+const endPress = e => {
+  const wasDown = cur.down
+  cur.down = false
+  tearing = false
+  if (e.pointerType !== 'mouse') cur.present = false
+  if (e.type === 'pointerup' && wasDown && !held && cur.travel < 10 && performance.now() - cur.downAt < 500) clickAt(cur.x, cur.y)
+}
+stage.addEventListener('pointerup', endPress)
+stage.addEventListener('pointercancel', endPress)
+stage.addEventListener('pointerleave', e => { if (e.pointerType === 'mouse' && !cur.down) cur.present = false })
+const clickAt = (x, y) => {
+  if (J.lock > 0 || held || pending) return
+  if (Math.hypot(x - J.x, y - J.y) < 200 * u) { cool.startle = time + 3.5; pending = startleBrain(x, y) }
+  else pending = lookBrain(x, y)
+}
+addEventListener('resize', () => {
+  layout()
+  if (J.lock === 0 && !held && !pending) pending = lookBrain(rnd(0, W), rnd(0, H))
+})
+
+// ---------------------------------------------------------------- frame
+let bugClock = 0
+const render = () => {
+  const fx = Math.sin(rad(J.ang)), fy = -Math.cos(rad(J.ang))
+  spG.setAttribute('transform', `translate(${f1(J.x + fx * J.lunge)} ${f1(J.y + fy * J.lunge)}) rotate(${f1(J.ang + J.twist)}) scale(${f2(0.95 * u * J.scale)})`)
+  label.setAttribute('x', f1(J.x)); label.setAttribute('y', f1(J.y - 27 * u))
+}
+const tick = d => {
+  dt = d
+  time += d
+  bugClock += d
+  if (bugClock >= BUG_EVERY) { bugClock = 0; spawnBug() }
+  if (!cur.moved) cur.speed *= Math.exp(-d * 6)
+  cur.moved = false
+  react()
+  if (pending) {
+    brain.return()
+    resetPose()
+    brain = pending
+    pending = null
+  }
+  if (brain.next().done) { resetPose(); brain = idleBrain() }
+  updateBugs()
+  const had = jigs.length > 0
+  for (const j of jigs) j.t += d
+  for (let i = jigs.length - 1; i >= 0; i--) if (jigs[i].t > 2.2) jigs.splice(i, 1)
+  if (jigs.length || had || dirtyAll) { strands.forEach(drawStrand); dirtyAll = false }
+  updateShells()
+  render()
+}
+
+layout()
+J.x = W * 0.45; J.y = H * 0.4
+clampJ()
+render()
+addEventListener('resize', () => {})
+if (typeof ResizeObserver !== 'undefined') new ResizeObserver(() => { if (stage.clientWidth !== W || stage.clientHeight !== H) layout() }).observe(stage)
+
+let last = performance.now()
+const frame = now => {
+  tick(Math.min(0.05, (now - last) / 1000))
+  last = now
+  requestAnimationFrame(frame)
+}
+requestAnimationFrame(frame)
+
+// Small handle for testing from the console: step(seconds) runs the simulation faster than real time.
+window.james = {
+  step(sec) { for (let i = 0; i < sec * 60; i++) tick(1 / 60) },
+  spawnBug, tear,
+  molt() { food = need(level); moltDue = true },
+  cursor(x, y, speed) { Object.assign(cur, { x, y, speed, present: true, last: time, moved: true }) },
+  get state() {
+    return { x: J.x, y: J.y, ang: J.ang, mode: J.mode, gait, level, food, bugs: bugs.map(b => [b.type.k, b.state]), built: strands.filter(s => s.state === 1).length, total: strands.length, time, jigs: jigs.length, shells: shells.length }
+  },
+  J, strands, bugs,
+}
+})()
+</script>
+</body>
+</html>
