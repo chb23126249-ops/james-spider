@@ -63,7 +63,7 @@ svg { display: block; width: 100%; height: 100%; }
 </head>
 <body>
 <div id="stage" role="img" aria-label="A web in the corner and a small spider named James"></div>
-<button id="feed" type="button">먹이 주기</button>
+<button id="feed" type="button" title="거미줄이 있을 때만 쓸 수 있어요" disabled>먹이 주기</button>
 <script>
 (() => {
 'use strict'
@@ -329,50 +329,55 @@ const removeBug = b => {
   const i = bugs.indexOf(b)
   if (i >= 0) bugs.splice(i, 1)
 }
-const spawnBug = (key, mode) => {
+// A bug only ever comes for the web: no strand to catch it, no bug.
+const spawnBug = key => {
   const type = key ? TYPES.find(t => t.k === key) || pickType() : pickType()
   const cands = builtOnScreen()
-  if (!mode) mode = cands.length && Math.random() < 0.8 ? 'web' : 'ground'
-  if (mode === 'web' && !cands.length) mode = 'ground'
-  let strand = null, su = 0, tx, ty
-  if (mode === 'web') {
-    const pref = cands.filter(s => {
-      const mx = (s.ax + s.bx) / 2 - hub[0], my = (s.ay + s.by) / 2 - hub[1]
-      return Math.abs(wrap180((Math.atan2(my, mx) * 180) / Math.PI - 143)) < 42 && Math.hypot(mx, my) > 60 * u
-    })
-    strand = pick(pref.length ? pref : cands)
-    su = rnd(0.3, 0.7)
-    ;[tx, ty] = strandPt(strand, su)
-  } else {
-    const m = 50 * u
-    tx = clamp(hub[0] + rnd(-480, -140) * u, m, W - m)
-    ty = clamp(hub[1] + rnd(100, 480) * u, m, H - m)
-  }
+  if (!cands.length) return null
+  const pref = cands.filter(s => {
+    const mx = (s.ax + s.bx) / 2 - hub[0], my = (s.ay + s.by) / 2 - hub[1]
+    return Math.abs(wrap180((Math.atan2(my, mx) * 180) / Math.PI - 143)) < 42 && Math.hypot(mx, my) > 60 * u
+  })
+  const strand = pick(pref.length ? pref : cands)
+  const su = rnd(0.3, 0.7)
+  const [tx, ty] = strandPt(strand, su)
   const side = pick(['top', 'left', 'right'])
   const off = 50 * u
   const sx = side === 'top' ? rnd(0, W) : side === 'left' ? -off : W + off
   const sy = side === 'top' ? -off : rnd(0, H * 0.7)
   const b = makeBug(type, sx, sy)
-  Object.assign(b, { mode, strand, su, sx, sy, tx, ty, t: 0, dur: Math.hypot(tx - sx, ty - sy) / (FLY_SPEED * u), ph: rnd(0, 6) })
+  Object.assign(b, { strand, su, sx, sy, tx, ty, t: 0, dur: Math.hypot(tx - sx, ty - sy) / (FLY_SPEED * u), ph: rnd(0, 6) })
   b.hd = hdg(sx, sy, tx, ty)
   bugs.push(b)
   return b
 }
+const leave = b => {
+  b.state = 'escape'; b.t = 0
+  b.ex = Math.random() < 0.5 ? -80 * u : W + 80 * u; b.ey = rnd(-80 * u, H * 0.4)
+}
 const updateBugs = () => {
   for (const b of bugs.slice()) {
     b.age += dt
-    // The strand it hangs on is gone (torn): no web, so no stuck motion. A bug that was only
-    // caught flies off; one already wrapped drops and lies there for James.
+    // The strand it hangs on is gone (torn): there is no web to hold it. A bug that was only
+    // caught flies off; one already wrapped drops away. Nothing is ever eaten off the web.
     if (b.state === 'stuck' && b.strand.state !== 1) {
       ;[b.x, b.y] = strandPt(b.strand, b.su)
-      if (b.wrapT < 0) {
-        b.state = 'escape'; b.t = 0
-        b.ex = Math.random() < 0.5 ? -80 * u : W + 80 * u; b.ey = -80 * u
-      } else b.state = 'landed'
+      if (b.wrapT < 0) leave(b)
+      else { b.state = 'fall'; b.t = 0 }
+    }
+    // The strand it was heading for was torn on the way: pick another strand, else fly on out.
+    if (b.state === 'fly' && b.strand.state !== 1) {
+      const c = builtOnScreen()
+      if (c.length) {
+        b.strand = pick(c); b.su = rnd(0.3, 0.7)
+        b.sx = b.x; b.sy = b.y; b.t = 0
+        ;[b.tx, b.ty] = strandPt(b.strand, b.su)
+        b.dur = Math.hypot(b.tx - b.sx, b.ty - b.sy) / (FLY_SPEED * u)
+      } else leave(b)
     }
     if (b.state === 'fly') {
       b.t += dt
-      if (b.mode === 'web') [b.tx, b.ty] = strandPt(b.strand, b.su)
+      ;[b.tx, b.ty] = strandPt(b.strand, b.su)
       const p = Math.min(1, b.t / b.dur)
       const len = Math.hypot(b.tx - b.sx, b.ty - b.sy) || 1
       const px = -(b.ty - b.sy) / len, py = (b.tx - b.sx) / len
@@ -383,12 +388,9 @@ const updateBugs = () => {
       b.x = nx; b.y = ny
       if (p >= 1) {
         b.age = 0
-        // Only a web that is still there catches it; if the strand was torn on the way, it just lands.
-        if (b.mode === 'web' && b.strand.state === 1) {
-          b.state = 'stuck'
-          const ux = (b.tx - b.sx) / len, uy = (b.ty - b.sy) / len
-          addJig(b.tx, b.ty, ux, uy, IMPACT * u)
-        } else { b.state = 'landed'; b.x = b.tx; b.y = b.ty }
+        b.state = 'stuck'
+        const ux = (b.tx - b.sx) / len, uy = (b.ty - b.sy) / len
+        addJig(b.tx, b.ty, ux, uy, IMPACT * u)
       }
     } else if (b.state === 'stuck') {
       // Struggles in the web: jerks right after the catch, nearly still once he starts wrapping.
@@ -401,8 +403,13 @@ const updateBugs = () => {
           b.nextTwitch = rnd(0.28, 0.73)
         }
       }
-    } else if (b.state === 'landed') {
-      if (!b.claimed && b.age > 60) { b.state = 'escape'; b.t = 0; b.ex = Math.random() < 0.5 ? -80 * u : W + 80 * u; b.ey = rnd(0, H * 0.5) }
+    } else if (b.state === 'fall') {
+      // Wrapped bundle whose strand snapped: it drops and fades.
+      b.t += dt
+      b.y += (60 + 500 * b.t) * u * dt
+      b.silkOp = Math.max(0, b.silkOp - dt * 1.4)
+      b.flyOp = Math.max(0, b.flyOp - dt * 2)
+      if (b.t > 1.4 || b.y > H + 40) { removeBug(b); continue }
     } else if (b.state === 'escape') {
       b.t += dt
       const [x, y] = [b.x, b.y]
@@ -415,13 +422,13 @@ const updateBugs = () => {
     }
     const [x, y] = bugPos(b)
     b.g.setAttribute('transform', `translate(${f1(x)} ${f1(y)})`)
-    b.rot.setAttribute('transform', `rotate(${f1(b.state === 'stuck' || b.state === 'landed' ? b.hd : b.hd)})`)
+    b.rot.setAttribute('transform', `rotate(${f1(b.hd)})`)
     b.shape.style.opacity = b.flyOp
     b.silk.style.opacity = b.silkOp
     b.silk.setAttribute('transform', `scale(${f2(b.silkScale)})`)
   }
 }
-const bugReady = () => bugs.find(b => (b.state === 'stuck' || b.state === 'landed') && !b.claimed && b.age >= 0.8) || null
+const bugReady = () => bugs.find(b => b.state === 'stuck' && !b.claimed && b.age >= 0.8) || null
 
 // ---------------------------------------------------------------- molt shells (fade away)
 const shells = []
@@ -547,7 +554,7 @@ function* weave(s) {
 function* hunt(b) {
   b.claimed = true
   J.mode = 'hunt'
-  const ok = () => bugs.includes(b) && (b.state === 'stuck' || b.state === 'landed')
+  const ok = () => bugs.includes(b) && b.state === 'stuck' // only prey that is on the web
   try {
     if (b.state === 'stuck') {
       yield* goTo(() => bugPos(b), { speed: 110 * u, gait: 'trot', stop: 13 * u, turn: 600, until: () => !ok() })
@@ -573,16 +580,6 @@ function* hunt(b) {
         }
       }
       J.twist = 0; J.ang = base
-    } else {
-      yield* goTo(() => bugPos(b), { speed: 110 * u, gait: 'trot', stop: 70 * u, turn: 600, until: () => !ok() })
-      if (!ok()) return
-      J.lock = 1
-      yield* turnTo(hdg(J.x, J.y, ...bugPos(b)), 700)
-      setGait('rest')
-      yield* tween(0.4, e => (J.scale = 1 - 0.13 * e))
-      yield* goTo(() => bugPos(b), { speed: 520 * u, gait: 'run', stop: 10 * u, turn: 1400, acc: 5000 * u })
-      J.scale = 1
-      b.flyOp = 0
     }
     // Eat: legs still, head dips into the bundle again and again, twisting a little.
     setGait('rest')
@@ -593,6 +590,7 @@ function* hunt(b) {
       let t = 0
       while (t < bite * 0.35) {
         t += dt; et += dt
+        if (!ok()) return
         const e = sine(clamp(t / (bite * 0.35), 0, 1))
         J.lunge = 10 * u * e; J.twist = tw * e
         b.silkOp = 0.9 * (1 - et / EAT); b.silkScale = 1 - 0.7 * (et / EAT)
@@ -601,6 +599,7 @@ function* hunt(b) {
       t = 0
       while (t < bite * 0.65) {
         t += dt; et += dt
+        if (!ok()) return
         const e = sine(clamp(t / (bite * 0.65), 0, 1))
         J.lunge = 10 * u * (1 - e); J.twist = tw * (1 - e)
         b.silkOp = 0.9 * Math.max(0, 1 - et / EAT); b.silkScale = Math.max(0.3, 1 - 0.7 * (et / EAT))
@@ -872,7 +871,8 @@ const tick = d => {
   dt = d
   time += d
   bugClock += d
-  if (bugClock >= BUG_EVERY) { bugClock = 0; spawnBug() }
+  // No web to catch it, no bug: try again in a few seconds.
+  if (bugClock >= BUG_EVERY) bugClock = spawnBug() ? 0 : BUG_EVERY - 4
   if (!cur.moved) cur.speed *= Math.exp(-d * 6)
   cur.moved = false
   react()
@@ -891,7 +891,8 @@ const tick = d => {
   updateShells()
   updateDebris()
   if (feedCool > 0) feedCool -= d
-  const feedOff = feedCool > 0 || bugs.length >= 3
+  if ((webCheck -= d) <= 0) { webCheck = 0.25; hasWeb = builtOnScreen().length > 0 }
+  const feedOff = feedCool > 0 || bugs.length >= 3 || !hasWeb
   if (feedBtn.disabled !== feedOff) feedBtn.disabled = feedOff
   xpShown += (xpTarget() - xpShown) * Math.min(1, d * 5)
   xpF.setAttribute('width', f1(W * xpShown))
@@ -900,10 +901,9 @@ const tick = d => {
 
 // Feed button: drops a bug in for James, with a short wait and at most three on screen.
 const feedBtn = $('feed')
-let feedCool = 0
+let feedCool = 0, webCheck = 0, hasWeb = false
 feedBtn.addEventListener('click', () => {
-  if (feedCool > 0 || bugs.length >= 3) return
-  spawnBug()
+  if (feedCool > 0 || bugs.length >= 3 || !spawnBug()) return
   feedCool = 6
   feedBtn.disabled = true
 })
@@ -923,6 +923,7 @@ const frame = now => {
   requestAnimationFrame(frame)
 }
 requestAnimationFrame(frame)
+
 })()
 </script>
 </body>
