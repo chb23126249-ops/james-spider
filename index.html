@@ -867,15 +867,44 @@ addEventListener('resize', () => {
 // ---------------------------------------------------------------- frame
 let bugClock = 0
 // Press-and-hold on the background: wobbly wave rings spread from the cursor.
+// Durability: each time a ring sweeps across a built strand it wears it down and shakes the web;
+// a strand that runs out of hp snaps. Strands recover slowly once the rings leave them.
+const ripPrev = [-1, -1, -1], RIP_HIT = 0.1
+const ripHit = (R0, R1) => {
+  if (R0 < 0 || R1 < R0) return
+  for (const s of strands) {
+    if (s.state !== 1) continue
+    const vx = s.bx - s.ax, vy = s.by - s.ay, L2 = vx * vx + vy * vy || 1
+    const t = clamp(((cur.x - s.ax) * vx + (cur.y - s.ay) * vy) / L2, 0, 1)
+    const px = s.ax + vx * t, py = s.ay + vy * t
+    const dm = Math.max(Math.hypot(px - cur.x, py - cur.y), 11 * u)
+    if (!(R0 < dm && dm <= R1)) continue
+    const gx = px - cur.x, gy = py - cur.y, g = Math.hypot(gx, gy) || 1
+    if (jigs.length < 14) addJig(px, py, gx / g, gy / g, 9 * u)
+    s.tough ??= 0.7 + Math.random() * 0.7
+    s.hp = (s.hp ?? 1) - RIP_HIT / s.tough; s.hit = time
+    s.el.style.opacity = f2(0.4 + 0.6 * Math.max(0, s.hp))
+    if (s.hp <= 0) { s.state = 0; s.p = 0; s.hp = 1; s.el.style.opacity = ''; drawStrand(s); tearAt(s, t, gx / g, gy / g) }
+  }
+}
+const ripHeal = () => {
+  for (const s of strands) {
+    if (s.hp === undefined || s.hp >= 1) continue
+    if (s.state !== 1) { s.hp = 1; s.el.style.opacity = ''; continue }
+    if (time - s.hit > 1.2) { s.hp = Math.min(1, s.hp + 0.15 * dt); s.el.style.opacity = s.hp >= 1 ? '' : f2(0.4 + 0.6 * s.hp) }
+  }
+}
 const ripple = () => {
-  const hold = cur.down && !held && !tearing || (cur.down && tearing && cur.travel < 10)
-  holdT = hold && cur.travel < 10 ? holdT + dt : 0
+  ripHeal()
+  holdT = cur.down && !held ? holdT + dt : 0
   const on = holdT > 0.35
   ripOn += ((on ? 1 : 0) - ripOn) * Math.min(1, dt * (on ? 8 : 10))
-  if (ripOn < 0.01) { for (const p of ripP) p.setAttribute("d", ""); return }
+  if (ripOn < 0.01) { for (const p of ripP) p.setAttribute("d", ""); ripPrev.fill(-1); return }
   const T = holdT - 0.35
   ripP.forEach((p, i) => {
     const ph = ((T * 0.9 + i / 3) % 1 + 1) % 1, R = (10 + 105 * ph) * u, amp = R * 0.09 * (0.4 + ph)
+    if (on) ripHit(ripPrev[i], R)
+    ripPrev[i] = R
     let d = ""
     for (let k = 0; k <= 48; k++) {
       const a = k / 48 * Math.PI * 2, rr = R + amp * Math.sin(a * 5 + T * 7 + i * 2) + amp * 0.6 * Math.sin(a * 3 - T * 5)
@@ -949,6 +978,7 @@ const frame = now => {
   requestAnimationFrame(frame)
 }
 requestAnimationFrame(frame)
+
 
 })()
 </script>
