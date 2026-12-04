@@ -172,7 +172,7 @@ stage.innerHTML = `<svg id="sv" xmlns="http://www.w3.org/2000/svg" preserveAspec
 <text id="lv" class="name lv" x="20" y="34">Lv 1</text>
 <rect id="xpT" class="xpT" x="20" y="42" width="90" height="3"/><rect id="xpF" class="xpF" x="20" y="42" width="0" height="3"/>
 <g id="rip" fill="none" stroke="#cfcfcf" stroke-linecap="round"><path id="rp0"/><path id="rp1"/><path id="rp2"/><path id="rp3"/><path id="rp4"/><path id="rp5"/><path id="rp6"/><path id="rp7"/><path id="rp8"/></g>
-<g id="jam"><g id="spG">${SPIDER}</g><text id="label" class="name">James</text><text id="bang" class="bang" opacity="0">!</text><text id="qm" class="bang" opacity="0"></text></g>
+<g id="jam"><g id="spG">${SPIDER}</g><text id="label" class="name">James</text><text id="bang" class="bang" opacity="0">!</text><text id="qm" class="bang" opacity="0" style="font-weight:500;fill:#bdbdbd"></text></g>
 </svg>`
 const $ = id => document.getElementById(id)
 const sv = $('sv'), webL = $('webL'), preyL = $('preyL'), shellL = $('shellL')
@@ -289,6 +289,8 @@ const setGait = g => {
   for (const k in gaitEls) gaitEls[k].style.display = k === g ? '' : 'none'
 }
 let bangT = 0, holdT = 0
+const newSeed = () => ({ f1: 4 + Math.floor(Math.random() * 3), f2: 2 + Math.floor(Math.random() * 3), f3: 7 + Math.floor(Math.random() * 4), p1: Math.random() * 6.28, p2: Math.random() * 6.28, p3: Math.random() * 6.28, s1: rnd(4, 9) * (Math.random() < 0.5 ? -1 : 1), s2: rnd(3, 7) * (Math.random() < 0.5 ? -1 : 1), a3: rnd(0.2, 0.5) })
+const ripSeed = Array.from({ length: 9 }, newSeed), ripLastPh = new Array(9).fill(0)
 const ripP = [0, 1, 2, 3, 4, 5, 6, 7, 8].map(i => $("rp" + i))
 const resetPose = () => { J.twist = 0; J.lunge = 0; J.scale = 1; J.lock = 0; J.speed = 0 }
 
@@ -918,18 +920,19 @@ const ripple = () => {
   if (qT > 0) {
     const n = Math.floor(qT / 0.7) + 1, bang = n > 5
     qm.textContent = bang ? '!' : '?'.repeat(n)
-    qm.setAttribute('font-size', f1(26 * clamp(u, 0.85, 1.1) * (bang ? 1.55 : 1)))
-    qm.setAttribute('x', f1(J.x)); qm.setAttribute('y', f1(J.y - 42 * u)); qm.setAttribute('opacity', 1)
+    qm.setAttribute('font-size', f1((bang ? 26 * 1.55 : 19) * clamp(u, 0.85, 1.1)))
+    qm.setAttribute('x', f1(J.x)); qm.setAttribute('y', f1(J.y - 42 * u)); qm.setAttribute('opacity', bang ? 1 : 0.6)
   } else qm.setAttribute('opacity', 0)
   const T = holdT - 0.35
   ripT = T
   if (on) ripWear()
   ripP.forEach((p, i) => {
     if (i >= nRing) { p.setAttribute("d", ""); return }
-    const ph = ((T * 0.9 + i / nRing) % 1 + 1) % 1, R = (10 + 105 * ph) * u * ripScale, amp = R * 0.09 * (0.4 + ph)
+    const ph = ((T * 0.9 + i / nRing) % 1 + 1) % 1,
+      sd = (ph < ripLastPh[i] - 0.5 && (ripSeed[i] = newSeed()), ripLastPh[i] = ph, ripSeed[i]), R = (10 + 105 * ph) * u * ripScale, amp = R * 0.09 * (0.4 + ph)
     let d = ""
     for (let k = 0; k <= 48; k++) {
-      const a = k / 48 * Math.PI * 2, rr = R + amp * Math.sin(a * 5 + T * 7 + i * 2) + amp * 0.6 * Math.sin(a * 3 - T * 5)
+      const a = k / 48 * Math.PI * 2, rr = R + amp * Math.sin(a * sd.f1 + T * sd.s1 + sd.p1) + amp * 0.6 * Math.sin(a * sd.f2 + T * sd.s2 + sd.p2) + amp * sd.a3 * Math.sin(a * sd.f3 + sd.p3 - T * 3)
       d += (k ? "L" : "M") + f1(cur.x + Math.cos(a) * rr) + " " + f1(cur.y + Math.sin(a) * rr)
     }
     p.setAttribute("d", d + "Z")
@@ -1000,6 +1003,7 @@ const frame = now => {
   requestAnimationFrame(frame)
 }
 requestAnimationFrame(frame)
+
 
 
 
