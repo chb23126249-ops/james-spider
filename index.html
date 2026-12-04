@@ -171,6 +171,7 @@ stage.innerHTML = `<svg id="sv" xmlns="http://www.w3.org/2000/svg" preserveAspec
 <path id="thread" class="thread" d="" style="display:none"/>
 <text id="lv" class="name lv" x="20" y="34">Lv 1</text>
 <rect id="xpT" class="xpT" x="20" y="42" width="90" height="3"/><rect id="xpF" class="xpF" x="20" y="42" width="0" height="3"/>
+<g id="rip" fill="none" stroke="#cfcfcf" stroke-linecap="round"><path id="rp0"/><path id="rp1"/><path id="rp2"/></g>
 <g id="jam"><g id="spG">${SPIDER}</g><text id="label" class="name">James</text><text id="bang" class="bang" opacity="0">!</text></g>
 </svg>`
 const $ = id => document.getElementById(id)
@@ -278,7 +279,8 @@ const setGait = g => {
   gait = g
   for (const k in gaitEls) gaitEls[k].style.display = k === g ? '' : 'none'
 }
-let bangT = 0
+let bangT = 0, holdT = 0, ripOn = 0
+const ripP = [0, 1, 2].map(i => $("rp" + i))
 const resetPose = () => { J.twist = 0; J.lunge = 0; J.scale = 1; J.lock = 0; J.speed = 0 }
 
 // ---------------------------------------------------------------- persistence (level and food only; every access guarded)
@@ -864,7 +866,28 @@ addEventListener('resize', () => {
 
 // ---------------------------------------------------------------- frame
 let bugClock = 0
+// Press-and-hold on the background: wobbly wave rings spread from the cursor.
+const ripple = () => {
+  const hold = cur.down && !held && !tearing || (cur.down && tearing && cur.travel < 10)
+  holdT = hold && cur.travel < 10 ? holdT + dt : 0
+  const on = holdT > 0.35
+  ripOn += ((on ? 1 : 0) - ripOn) * Math.min(1, dt * (on ? 8 : 10))
+  if (ripOn < 0.01) { for (const p of ripP) p.setAttribute("d", ""); return }
+  const T = holdT - 0.35
+  ripP.forEach((p, i) => {
+    const ph = ((T * 0.9 + i / 3) % 1 + 1) % 1, R = (10 + 105 * ph) * u, amp = R * 0.09 * (0.4 + ph)
+    let d = ""
+    for (let k = 0; k <= 48; k++) {
+      const a = k / 48 * Math.PI * 2, rr = R + amp * Math.sin(a * 5 + T * 7 + i * 2) + amp * 0.6 * Math.sin(a * 3 - T * 5)
+      d += (k ? "L" : "M") + f1(cur.x + Math.cos(a) * rr) + " " + f1(cur.y + Math.sin(a) * rr)
+    }
+    p.setAttribute("d", d + "Z")
+    p.setAttribute("stroke-width", f1((2.2 - 1.4 * ph) * u))
+    p.setAttribute("opacity", f2(0.7 * (1 - ph) * ripOn))
+  })
+}
 const render = () => {
+  ripple()
   const fx = Math.sin(rad(J.ang)), fy = -Math.cos(rad(J.ang))
   spG.setAttribute('transform', `translate(${f1(J.x + fx * J.lunge)} ${f1(J.y + fy * J.lunge)}) rotate(${f1(J.ang + J.twist)}) scale(${f2(0.95 * u * J.scale)})`)
   { const bg = $('bang'); bangT = Math.max(0, bangT - dt); const k = bangT > 0 ? Math.min(1, (0.55 - bangT) * 12) : 0; bg.setAttribute('opacity', f1(k * Math.min(1, bangT * 6))); bg.setAttribute('x', f1(J.x)); bg.setAttribute('y', f1(J.y - 42 * u)); bg.setAttribute('font-size', f1(26 * clamp(u, 0.85, 1.1) * (1 + 0.35 * Math.max(0, 1 - (0.55 - bangT) * 8)))) }
