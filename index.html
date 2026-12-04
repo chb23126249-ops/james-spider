@@ -169,7 +169,7 @@ stage.innerHTML = `<svg id="sv" xmlns="http://www.w3.org/2000/svg" preserveAspec
 <g id="shellL"></g><g id="webL"></g><g id="preyL"></g>
 <path id="thread" class="thread" d="" style="display:none"/>
 <text id="lv" class="name lv" x="20" y="34">Lv 1</text>
-<rect id="xpT" class="xpT" x="0" y="0" width="0" height="4"/><rect id="xpF" class="xpF" x="0" y="0" width="0" height="4"/>
+<rect id="xpT" class="xpT" x="20" y="42" width="90" height="3"/><rect id="xpF" class="xpF" x="20" y="42" width="0" height="3"/>
 <g id="jam"><g id="spG">${SPIDER}</g><text id="label" class="name">James</text></g>
 </svg>`
 const $ = id => document.getElementById(id)
@@ -257,8 +257,6 @@ const layout = () => {
     if (s.state !== 1 && !inRect(s.ax, s.ay, 0) && !inRect(s.bx, s.by, 0)) { s.state = 1; s.p = 1; s.dir = 0 }
   }
   label.setAttribute('font-size', f1(13 * clamp(u, 0.85, 1.1)))
-  for (const r of [xpT, xpF]) r.setAttribute('y', f1(H - 6))
-  xpT.setAttribute('width', f1(W))
   dirtyAll = true
   if (typeof J !== 'undefined') clampJ()
 }
@@ -895,7 +893,7 @@ const tick = d => {
   const feedOff = feedCool > 0 || bugs.length >= 3 || !hasWeb
   if (feedBtn.disabled !== feedOff) feedBtn.disabled = feedOff
   xpShown += (xpTarget() - xpShown) * Math.min(1, d * 5)
-  xpF.setAttribute('width', f1(W * xpShown))
+  xpF.setAttribute('width', f1(90 * xpShown))
   render()
 }
 
