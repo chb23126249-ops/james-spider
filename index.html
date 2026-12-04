@@ -210,6 +210,7 @@ const builtOnScreen = () => strands.filter(s => s.state === 1 && (inRect(s.ax, s
 
 // ---------------------------------------------------------------- web shake (local, soft falloff)
 const jigs = []
+let ripOn = 0, ripT = 0 // press-and-hold wave state (see ripple())
 const addJig = (x, y, dx, dy, amp) => jigs.push({ x, y, dx, dy, amp, t: 0 })
 const disp = (x, y) => {
   let ox = 0, oy = 0
@@ -219,6 +220,14 @@ const disp = (x, y) => {
     const m = j.amp * Math.exp(-d2 / (2 * sg * sg)) * Math.exp(-2.6 * j.t) * Math.cos(2 * Math.PI * 3.3 * j.t)
     ox += j.dx * m
     oy += j.dy * m
+  }
+  if (ripOn > 0.01) {
+    // Constant-strength travelling wave: each point moves on a small ellipse (radial + sideways), so the sway curves.
+    const rx = x - cur.x, ry = y - cur.y, d = Math.hypot(rx, ry) || 1, fall = Math.exp(-(d * d) / (2 * (95 * u) ** 2))
+    const ph = d / (38 * u) - ripT * 7, A = 7 * u * fall * ripOn
+    const nx = rx / d, ny = ry / d
+    ox += A * (nx * Math.cos(ph) - ny * 0.8 * Math.sin(ph))
+    oy += A * (ny * Math.cos(ph) + nx * 0.8 * Math.sin(ph))
   }
   return [ox, oy]
 }
@@ -231,14 +240,14 @@ const drawStrand = s => {
   let x1, y1, x2, y2
   if (s.dir === 0) { x1 = s.ax; y1 = s.ay; x2 = s.ax + (s.bx - s.ax) * s.p; y2 = s.ay + (s.by - s.ay) * s.p }
   else { x1 = s.bx; y1 = s.by; x2 = s.bx + (s.ax - s.bx) * s.p; y2 = s.by + (s.ay - s.by) * s.p }
-  if (jigs.length) {
+  if (jigs.length || ripOn > 0.01) {
     const a = disp(x1, y1), b = disp(x2, y2)
     x1 += a[0]; y1 += a[1]; x2 += b[0]; y2 += b[1]
   }
   s.el.setAttribute('x1', f1(x1)); s.el.setAttribute('y1', f1(y1))
   s.el.setAttribute('x2', f1(x2)); s.el.setAttribute('y2', f1(y2))
 }
-let dirtyAll = true
+let dirtyAll = true, ripDrawn = false
 
 // ---------------------------------------------------------------- layout (same proportions as the app version, scaled by u)
 const layout = () => {
@@ -279,7 +288,7 @@ const setGait = g => {
   gait = g
   for (const k in gaitEls) gaitEls[k].style.display = k === g ? '' : 'none'
 }
-let bangT = 0, holdT = 0, ripOn = 0
+let bangT = 0, holdT = 0
 const ripP = [0, 1, 2].map(i => $("rp" + i))
 const resetPose = () => { J.twist = 0; J.lunge = 0; J.scale = 1; J.lock = 0; J.speed = 0 }
 
@@ -312,7 +321,7 @@ const bugs = []
 const bugPos = b => {
   if (b.state === 'stuck') {
     const [x, y] = strandPt(b.strand, b.su)
-    if (jigs.length) { const d = disp(x, y); return [x + d[0], y + d[1]] }
+    if (jigs.length || ripOn > 0.01) { const d = disp(x, y); return [x + d[0], y + d[1]] }
     return [x, y]
   }
   return [b.x, b.y]
@@ -869,22 +878,20 @@ let bugClock = 0
 // Press-and-hold on the background: wobbly wave rings spread from the cursor.
 // Durability: each time a ring sweeps across a built strand it wears it down and shakes the web;
 // a strand that runs out of hp snaps. Strands recover slowly once the rings leave them.
-const ripPrev = [-1, -1, -1], RIP_HIT = 0.1
-const ripHit = (R0, R1) => {
-  if (R0 < 0 || R1 < R0) return
+const RIP_REACH = 115, RIP_BREAK = 6.5 // seconds of constant contact to snap an average strand
+const ripWear = () => {
+  const reach = RIP_REACH * u
   for (const s of strands) {
     if (s.state !== 1) continue
     const vx = s.bx - s.ax, vy = s.by - s.ay, L2 = vx * vx + vy * vy || 1
     const t = clamp(((cur.x - s.ax) * vx + (cur.y - s.ay) * vy) / L2, 0, 1)
     const px = s.ax + vx * t, py = s.ay + vy * t
-    const dm = Math.max(Math.hypot(px - cur.x, py - cur.y), 11 * u)
-    if (!(R0 < dm && dm <= R1)) continue
-    const gx = px - cur.x, gy = py - cur.y, g = Math.hypot(gx, gy) || 1
-    if (jigs.length < 14) addJig(px, py, gx / g, gy / g, 9 * u)
-    s.tough ??= 0.7 + Math.random() * 0.7
-    s.hp = (s.hp ?? 1) - RIP_HIT / s.tough; s.hit = time
+    const dm = Math.hypot(px - cur.x, py - cur.y)
+    if (dm > reach) continue
+    s.tough ??= 0.75 + Math.random() * 0.5
+    s.hp = (s.hp ?? 1) - dt / (RIP_BREAK * s.tough) * (1 - 0.4 * dm / reach); s.hit = time
     s.el.style.opacity = f2(0.4 + 0.6 * Math.max(0, s.hp))
-    if (s.hp <= 0) { s.state = 0; s.p = 0; s.hp = 1; s.el.style.opacity = ''; drawStrand(s); tearAt(s, t, gx / g, gy / g) }
+    if (s.hp <= 0) { const g = Math.hypot(px - cur.x, py - cur.y) || 1; s.state = 0; s.p = 0; s.hp = 1; s.el.style.opacity = ''; drawStrand(s); tearAt(s, t, (px - cur.x) / g, (py - cur.y) / g) }
   }
 }
 const ripHeal = () => {
@@ -899,12 +906,12 @@ const ripple = () => {
   holdT = cur.down && !held ? holdT + dt : 0
   const on = holdT > 0.35
   ripOn += ((on ? 1 : 0) - ripOn) * Math.min(1, dt * (on ? 8 : 10))
-  if (ripOn < 0.01) { for (const p of ripP) p.setAttribute("d", ""); ripPrev.fill(-1); return }
+  if (ripOn < 0.01) { for (const p of ripP) p.setAttribute("d", ""); return }
   const T = holdT - 0.35
+  ripT = T
+  if (on) ripWear()
   ripP.forEach((p, i) => {
     const ph = ((T * 0.9 + i / 3) % 1 + 1) % 1, R = (10 + 105 * ph) * u, amp = R * 0.09 * (0.4 + ph)
-    if (on) ripHit(ripPrev[i], R)
-    ripPrev[i] = R
     let d = ""
     for (let k = 0; k <= 48; k++) {
       const a = k / 48 * Math.PI * 2, rr = R + amp * Math.sin(a * 5 + T * 7 + i * 2) + amp * 0.6 * Math.sin(a * 3 - T * 5)
@@ -942,7 +949,7 @@ const tick = d => {
   const had = jigs.length > 0
   for (const j of jigs) j.t += d
   for (let i = jigs.length - 1; i >= 0; i--) if (jigs[i].t > 2.2) jigs.splice(i, 1)
-  if (jigs.length || had || dirtyAll) { strands.forEach(drawStrand); dirtyAll = false }
+  if (jigs.length || had || dirtyAll || ripOn > 0.01 || ripDrawn) { ripDrawn = ripOn > 0.01; strands.forEach(drawStrand); dirtyAll = false }
   updateShells()
   updateDebris()
   if (feedCool > 0) feedCool -= d
@@ -978,6 +985,7 @@ const frame = now => {
   requestAnimationFrame(frame)
 }
 requestAnimationFrame(frame)
+
 
 
 })()
