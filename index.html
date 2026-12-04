@@ -39,6 +39,7 @@ svg { display: block; width: 100%; height: 100%; }
 .groove { stroke: var(--groove); stroke-width: .5; }
 .palp { stroke: var(--palp); stroke-width: .9; fill: none; stroke-linecap: round; }
 .eye { fill: var(--eye); }
+.bang { fill: #e6e6e6; font: 700 26px system-ui, sans-serif; text-anchor: middle; pointer-events: none; }
 .name { fill: var(--name); font: 600 13px system-ui, sans-serif; text-anchor: middle; opacity: .35; pointer-events: none; }
 .lv { text-anchor: start; }
 .xpT { fill: var(--name); opacity: .1; }
@@ -170,7 +171,7 @@ stage.innerHTML = `<svg id="sv" xmlns="http://www.w3.org/2000/svg" preserveAspec
 <path id="thread" class="thread" d="" style="display:none"/>
 <text id="lv" class="name lv" x="20" y="34">Lv 1</text>
 <rect id="xpT" class="xpT" x="20" y="42" width="90" height="3"/><rect id="xpF" class="xpF" x="20" y="42" width="0" height="3"/>
-<g id="jam"><g id="spG">${SPIDER}</g><text id="label" class="name">James</text></g>
+<g id="jam"><g id="spG">${SPIDER}</g><text id="label" class="name">James</text><text id="bang" class="bang" opacity="0">!</text></g>
 </svg>`
 const $ = id => document.getElementById(id)
 const sv = $('sv'), webL = $('webL'), preyL = $('preyL'), shellL = $('shellL')
@@ -277,6 +278,7 @@ const setGait = g => {
   gait = g
   for (const k in gaitEls) gaitEls[k].style.display = k === g ? '' : 'none'
 }
+let bangT = 0
 const resetPose = () => { J.twist = 0; J.lunge = 0; J.scale = 1; J.lock = 0; J.speed = 0 }
 
 // ---------------------------------------------------------------- persistence (level and food only; every access guarded)
@@ -647,6 +649,8 @@ function* startleSeq(fx, fy) {
   const away = hdg(fx, fy, J.x, J.y)
   yield* tween(0.15, e => (J.scale = 1 - 0.1 * e))
   J.scale = 1
+  bangT = 0.55 // exclamation mark above his head, then he bolts
+  yield* wait(0.5)
   const m = bounds() * 2
   let tx = J.x, ty = J.y
   for (let tries = 0; tries < 6; tries++) {
@@ -863,6 +867,7 @@ let bugClock = 0
 const render = () => {
   const fx = Math.sin(rad(J.ang)), fy = -Math.cos(rad(J.ang))
   spG.setAttribute('transform', `translate(${f1(J.x + fx * J.lunge)} ${f1(J.y + fy * J.lunge)}) rotate(${f1(J.ang + J.twist)}) scale(${f2(0.95 * u * J.scale)})`)
+  { const bg = $('bang'); bangT = Math.max(0, bangT - dt); const k = bangT > 0 ? Math.min(1, (0.55 - bangT) * 12) : 0; bg.setAttribute('opacity', f1(k * Math.min(1, bangT * 6))); bg.setAttribute('x', f1(J.x)); bg.setAttribute('y', f1(J.y - 42 * u)); bg.setAttribute('font-size', f1(26 * clamp(u, 0.85, 1.1) * (1 + 0.35 * Math.max(0, 1 - (0.55 - bangT) * 8)))) }
   label.setAttribute('x', f1(J.x)); label.setAttribute('y', f1(J.y - 27 * u))
 }
 const tick = d => {
