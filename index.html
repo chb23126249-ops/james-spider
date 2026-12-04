@@ -947,12 +947,12 @@ const ripple = () => {
   if (!cur.down || ripGrow < 0.5) curiousOn = false
   ripScale = 1 + 1.5 * ripGrow
   const nRing = 3 + 6 * ripGrow // more rings as it grows, so the gaps between them shrink
-  // At full size a row of "?" builds above James (one more every 0.7 s), then turns into a big "!".
+  // At full size a row of "?" builds above James (one more every 0.9 s), then turns into a big "!".
   qT = qReady && ripGrow >= 1 && cur.down ? qT + dt : 0
-  if (qT > 0) {
-    const n = Math.floor(qT / 0.7) + 1, bang = n > 5
+  if (ripGrow >= 1 && cur.down) { // one "?" as soon as full size is reached; the row builds once James is in place
+    const n = Math.floor(qT / 0.9) + 1, bang = n > 5
     qm.textContent = bang ? '!' : '?'.repeat(n)
-    qm.setAttribute('font-size', f1((bang ? 26 * 1.55 : 19) * clamp(u, 0.85, 1.1)))
+    qm.setAttribute('font-size', f1((bang ? 26 * 1.8 : 19) * clamp(u, 0.85, 1.1)))
     qm.setAttribute('x', f1(J.x)); qm.setAttribute('y', f1(J.y - 42 * u)); qm.setAttribute('opacity', bang ? 1 : 0.6)
   } else qm.setAttribute('opacity', 0)
   const T = holdT - 0.35
@@ -1035,6 +1035,7 @@ const frame = now => {
   requestAnimationFrame(frame)
 }
 requestAnimationFrame(frame)
+
 
 
 
