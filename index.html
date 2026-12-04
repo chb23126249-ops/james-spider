@@ -171,7 +171,7 @@ stage.innerHTML = `<svg id="sv" xmlns="http://www.w3.org/2000/svg" preserveAspec
 <path id="thread" class="thread" d="" style="display:none"/>
 <text id="lv" class="name lv" x="20" y="34">Lv 1</text>
 <rect id="xpT" class="xpT" x="20" y="42" width="90" height="3"/><rect id="xpF" class="xpF" x="20" y="42" width="0" height="3"/>
-<g id="rip" fill="none" stroke="#cfcfcf" stroke-linecap="round"><path id="rp0"/><path id="rp1"/><path id="rp2"/></g>
+<g id="rip" fill="none" stroke="#cfcfcf" stroke-linecap="round"><path id="rp0"/><path id="rp1"/><path id="rp2"/><path id="rp3"/><path id="rp4"/><path id="rp5"/><path id="rp6"/><path id="rp7"/><path id="rp8"/></g>
 <g id="jam"><g id="spG">${SPIDER}</g><text id="label" class="name">James</text><text id="bang" class="bang" opacity="0">!</text><text id="qm" class="bang" opacity="0"></text></g>
 </svg>`
 const $ = id => document.getElementById(id)
@@ -289,7 +289,7 @@ const setGait = g => {
   for (const k in gaitEls) gaitEls[k].style.display = k === g ? '' : 'none'
 }
 let bangT = 0, holdT = 0
-const ripP = [0, 1, 2].map(i => $("rp" + i))
+const ripP = [0, 1, 2, 3, 4, 5, 6, 7, 8].map(i => $("rp" + i))
 const resetPose = () => { J.twist = 0; J.lunge = 0; J.scale = 1; J.lock = 0; J.speed = 0 }
 
 // ---------------------------------------------------------------- persistence (level and food only; every access guarded)
@@ -910,8 +910,9 @@ const ripple = () => {
   if (ripOn < 0.01) { for (const p of ripP) p.setAttribute("d", ""); ripGrow = 0; ripScale = 1; qT = 0; qm.setAttribute('opacity', 0); return }
   // Holding still makes the wave grow to twice its radius over 3 s; moving the cursor shrinks it back.
   const moving = cur.down && time - cur.last < 0.12 && cur.speed > 60
-  ripGrow = clamp(ripGrow + (moving ? -dt / 0.5 : cur.down ? dt / 3 : 0), 0, 1)
-  ripScale = 1 + ripGrow
+  ripGrow = clamp(ripGrow + (moving ? -dt / 0.5 : cur.down ? dt / 3.6 : 0), 0, 1)
+  ripScale = 1 + 1.5 * ripGrow
+  const nRing = 3 + 6 * ripGrow // more rings as it grows, so the gaps between them shrink
   // At full size a row of "?" builds above James (one more every 0.7 s), then turns into a big "!".
   qT = ripGrow >= 1 && cur.down ? qT + dt : 0
   if (qT > 0) {
@@ -924,7 +925,8 @@ const ripple = () => {
   ripT = T
   if (on) ripWear()
   ripP.forEach((p, i) => {
-    const ph = ((T * 0.9 + i / 3) % 1 + 1) % 1, R = (10 + 105 * ph) * u * ripScale, amp = R * 0.09 * (0.4 + ph)
+    if (i >= nRing) { p.setAttribute("d", ""); return }
+    const ph = ((T * 0.9 + i / nRing) % 1 + 1) % 1, R = (10 + 105 * ph) * u * ripScale, amp = R * 0.09 * (0.4 + ph)
     let d = ""
     for (let k = 0; k <= 48; k++) {
       const a = k / 48 * Math.PI * 2, rr = R + amp * Math.sin(a * 5 + T * 7 + i * 2) + amp * 0.6 * Math.sin(a * 3 - T * 5)
@@ -932,7 +934,7 @@ const ripple = () => {
     }
     p.setAttribute("d", d + "Z")
     p.setAttribute("stroke-width", f1((2.2 - 1.4 * ph) * u))
-    p.setAttribute("opacity", f2(0.7 * (1 - ph) * ripOn))
+    p.setAttribute("opacity", f2(0.7 * (1 - ph) * ripOn * Math.min(1, nRing - i)))
   })
 }
 const render = () => {
@@ -998,6 +1000,7 @@ const frame = now => {
   requestAnimationFrame(frame)
 }
 requestAnimationFrame(frame)
+
 
 
 
