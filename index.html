@@ -205,12 +205,25 @@ const ringPt = (k, i) => {
   return [hub[0] + Math.cos(ANG[i]) * rr, hub[1] + Math.sin(ANG[i]) * rr]
 }
 const inRect = (x, y, m) => x >= m && x <= W - m && y >= m && y <= H - m
+// Closest point on the built web to (x, y): [px, py, distance], or null when there is no web.
+const nearestWeb = (x, y) => {
+  let best = null
+  for (const s of strands) {
+    if (s.state !== 1) continue
+    const vx = s.bx - s.ax, vy = s.by - s.ay, t = clamp(((x - s.ax) * vx + (y - s.ay) * vy) / (vx * vx + vy * vy || 1), 0, 1)
+    const px = s.ax + vx * t, py = s.ay + vy * t
+    if (!inRect(px, py, 10 * u)) continue
+    const d = Math.hypot(px - x, py - y)
+    if (!best || d < best[2]) best = [px, py, d]
+  }
+  return best
+}
 const strandPt = (s, t) => [s.ax + (s.bx - s.ax) * t, s.ay + (s.by - s.ay) * t]
 const builtOnScreen = () => strands.filter(s => s.state === 1 && (inRect(s.ax, s.ay, 40 * u) || inRect(s.bx, s.by, 40 * u)) && inRect(...strandPt(s, 0.5), 40 * u))
 
 // ---------------------------------------------------------------- web shake (local, soft falloff)
 const jigs = []
-let ripOn = 0, ripT = 0, ripScale = 1, ripGrow = 0, qT = 0 // press-and-hold wave state (see ripple())
+let ripOn = 0, ripT = 0, ripScale = 1, ripGrow = 0, qT = 0, qReady = false, curiousOn = false // press-and-hold wave state (see ripple())
 const addJig = (x, y, dx, dy, amp) => jigs.push({ x, y, dx, dy, amp, t: 0 })
 const disp = (x, y) => {
   let ox = 0, oy = 0
@@ -685,6 +698,19 @@ function* lookBrain(x, y) {
   yield* turnTo(hdg(J.x, J.y, x, y), 500)
   yield* wait(1)
 }
+function* curiousBrain() {
+  J.mode = 'curious'; J.lock = 1
+  const stop = () => !cur.down || ripGrow < 0.9
+  try {
+    const w = nearestWeb(cur.x, cur.y)
+    if (w) yield* goTo(() => nearestWeb(cur.x, cur.y) || w, { speed: WALK * u * 1.4, until: stop })
+    if (stop()) return
+    setGait('rest'); J.speed = 0
+    yield* turnTo(hdg(J.x, J.y, cur.x, cur.y), 500)
+    qReady = true
+    while (!stop()) yield
+  } finally { qReady = false; resetPose() }
+}
 function* stalkBrain() {
   J.mode = 'stalk'
   try {
@@ -912,11 +938,17 @@ const ripple = () => {
   if (ripOn < 0.01) { for (const p of ripP) p.setAttribute("d", ""); ripGrow = 0; ripScale = 1; qT = 0; qm.setAttribute('opacity', 0); return }
   // Holding still makes the wave grow to twice its radius over 3 s; moving the cursor shrinks it back.
   const moving = cur.down && time - cur.last < 0.12 && cur.speed > 60
-  ripGrow = clamp(ripGrow + (moving ? -dt / 0.5 : cur.down ? dt / 3.6 : 0), 0, 1)
+  // Pressing on the web itself never grows the wave: it would tear the web down too fast.
+  const nw = cur.down ? nearestWeb(cur.x, cur.y) : null
+  const onWeb = !!nw && nw[2] < 45 * u
+  ripGrow = clamp(ripGrow + (moving || onWeb ? -dt / 0.5 : cur.down ? dt / 3.6 : 0), 0, 1)
+  // Full size: James walks over the web toward the wave, and only then do the ? marks start.
+  if (ripGrow >= 1 && cur.down && !curiousOn && !held && !pending && J.lock === 0) { curiousOn = true; pending = curiousBrain() }
+  if (!cur.down || ripGrow < 0.5) curiousOn = false
   ripScale = 1 + 1.5 * ripGrow
   const nRing = 3 + 6 * ripGrow // more rings as it grows, so the gaps between them shrink
   // At full size a row of "?" builds above James (one more every 0.7 s), then turns into a big "!".
-  qT = ripGrow >= 1 && cur.down ? qT + dt : 0
+  qT = qReady && ripGrow >= 1 && cur.down ? qT + dt : 0
   if (qT > 0) {
     const n = Math.floor(qT / 0.7) + 1, bang = n > 5
     qm.textContent = bang ? '!' : '?'.repeat(n)
@@ -1003,6 +1035,7 @@ const frame = now => {
   requestAnimationFrame(frame)
 }
 requestAnimationFrame(frame)
+
 
 
 
