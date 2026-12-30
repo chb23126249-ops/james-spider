@@ -732,6 +732,7 @@ const wrapPath = () => {
 function* tugSeq() {
   const line = $('tug'), fc = $('fc'), wrap = $('wrap')
   const ax = cur.x, ay = cur.y
+  let end = null
   let fx = ax, fy = ay, lx = ax, ly = ay, shake = 0, t = 0, broke = false
   const draw = (ex, ey) => line.setAttribute('d', `M${f1(J.x)},${f1(J.y)}L${f1(ex)},${f1(ey)}`)
   tug = true; tugDone = true; tearing = false
@@ -750,12 +751,13 @@ function* tugSeq() {
       const dx = J.x - fx, dy = J.y - fy, d = Math.hypot(dx, dy) || 1
       if (d < 24 * u) break
       const beat = Math.max(0, Math.sin(t * 6)) // one heave per beat
-      const step = Math.min((28 + 130 * beat) * u * dt, d)
+      const step = Math.min((36 + 165 * beat) * u * dt, d)
       fx += dx / d * step; fy += dy / d * step
       // The hidden mouse still tugs a little against the thread.
       const gx = fx + clamp((cur.x - ax) * 0.15, -18 * u, 18 * u), gy = fy + clamp((cur.y - ay) * 0.15, -18 * u, 18 * u)
       J.ang = hdg(J.x, J.y, gx, gy); J.lunge = -5 * u * beat
       draw(gx, gy)
+      end = [gx, gy]
       fc.setAttribute('transform', `translate(${f1(gx)} ${f1(gy)})`)
       wrap.setAttribute('transform', `translate(${f1(gx)} ${f1(gy)})`)
       wrap.style.opacity = f2(Math.min(1, t / 0.5))
@@ -764,7 +766,13 @@ function* tugSeq() {
     if (broke) tearAt({ kind: 'ring', ax: J.x, ay: J.y, bx: fx, by: fy }, 0.5, 0, 1)
   } finally {
     tug = false; J.lunge = 0
-    line.style.display = 'none'; fc.style.display = 'none'; wrap.style.display = 'none'; stage.style.cursor = ''
+    line.style.display = 'none'; wrap.style.display = 'none'
+    if (end && matchMedia('(pointer: fine)').matches) {
+      // Stay where James left it: the offset is measured from the real mouse.
+      cur.x = end[0]; cur.y = end[1]
+      setGhost({ x: end[0] - raw[0], y: end[1] - raw[1] })
+      fc.setAttribute('transform', `translate(${f1(end[0])} ${f1(end[1])})`)
+    } else setGhost(ghost)
   }
 }
 function* stalkBrain() {
@@ -864,9 +872,26 @@ const react = () => {
 }
 
 // ---------------------------------------------------------------- pointer input
+// After James drags the cursor, a page cannot move the real one, so the drawn cursor carries on from
+// where it was left: real position + offset. Screen edges wear the offset away, like a real cursor.
+let ghost = null, raw = [0, 0]
+const setGhost = g => {
+  ghost = g && Math.hypot(g.x, g.y) > 3 ? g : null
+  $('fc').style.display = ghost ? '' : 'none'
+  stage.style.cursor = ghost ? 'none' : ''
+  feedBtn.style.pointerEvents = ghost ? 'none' : '' // the drawn cursor presses it instead
+}
 const stagePos = e => {
   const r = stage.getBoundingClientRect()
-  return [e.clientX - r.left, e.clientY - r.top]
+  let x = e.clientX - r.left, y = e.clientY - r.top
+  raw = [x, y]
+  if (ghost && e.pointerType === 'mouse') {
+    const vx = clamp(x + ghost.x, 0, W - 2), vy = clamp(y + ghost.y, 0, H - 2)
+    setGhost({ x: vx - x, y: vy - y })
+    x = vx; y = vy
+    $('fc').setAttribute('transform', `translate(${f1(x)} ${f1(y)})`)
+  }
+  return [x, y]
 }
 // Where along the strand (3 to 4) the pointer's path (1 to 2) crosses it: 0..1, or -1 for no crossing.
 const segHit = (x1, y1, x2, y2, x3, y3, x4, y4) => {
@@ -921,6 +946,10 @@ const tear = (x1, y1, x2, y2) => {
 }
 stage.addEventListener('pointerdown', e => {
   const [x, y] = stagePos(e)
+  if (ghost) {
+    const b = feedBtn.getBoundingClientRect(), o = stage.getBoundingClientRect()
+    if (x >= b.left - o.left && x <= b.right - o.left && y >= b.top - o.top && y <= b.bottom - o.top) { feedBtn.click(); return }
+  }
   cur.x = x; cur.y = y; cur.present = true; cur.down = true; cur.travel = 0
   cur.startX = x; cur.startY = y; cur.downAt = performance.now()
   try { stage.setPointerCapture(e.pointerId) } catch (err) { /* ignore */ }
@@ -946,6 +975,8 @@ const endPress = e => {
 }
 stage.addEventListener('pointerup', endPress)
 stage.addEventListener('pointercancel', endPress)
+stage.addEventListener('pointerleave', e => { if (!cur.down) setGhost(null) })
+addEventListener('blur', () => setGhost(null))
 stage.addEventListener('pointerleave', e => { if (e.pointerType === 'mouse' && !cur.down) cur.present = false })
 const clickAt = (x, y) => {
   if (J.lock > 0 || held || pending) return
@@ -1092,6 +1123,7 @@ const frame = now => {
   requestAnimationFrame(frame)
 }
 requestAnimationFrame(frame)
+
 
 
 
