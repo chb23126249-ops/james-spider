@@ -172,7 +172,9 @@ stage.innerHTML = `<svg id="sv" xmlns="http://www.w3.org/2000/svg" preserveAspec
 <text id="lv" class="name lv" x="20" y="34">Lv 1</text>
 <rect id="xpT" class="xpT" x="20" y="42" width="90" height="3"/><rect id="xpF" class="xpF" x="20" y="42" width="0" height="3"/>
 <g id="rip" fill="none" stroke="#cfcfcf" stroke-linecap="round"><path id="rp0"/><path id="rp1"/><path id="rp2"/><path id="rp3"/><path id="rp4"/><path id="rp5"/><path id="rp6"/><path id="rp7"/><path id="rp8"/></g>
+<path id="tug" class="thread" style="display:none"/>
 <g id="jam"><g id="spG">${SPIDER}</g><text id="label" class="name">James</text><text id="bang" class="bang" opacity="0">!</text><text id="qm" class="bang" opacity="0" style="font-weight:500;fill:#bdbdbd"></text></g>
+<path id="fc" d="M0 0V17L4.5 13L7.5 19.5L10.2 18.3L7.3 12H13Z" fill="#eee" stroke="#000" style="display:none;pointer-events:none"/>
 </svg>`
 const $ = id => document.getElementById(id)
 const sv = $('sv'), webL = $('webL'), preyL = $('preyL'), shellL = $('shellL')
@@ -223,7 +225,7 @@ const builtOnScreen = () => strands.filter(s => s.state === 1 && (inRect(s.ax, s
 
 // ---------------------------------------------------------------- web shake (local, soft falloff)
 const jigs = []
-let ripOn = 0, ripT = 0, ripScale = 1, ripGrow = 0, qT = 0, qReady = false, curiousOn = false // press-and-hold wave state (see ripple())
+let ripOn = 0, ripT = 0, ripScale = 1, ripGrow = 0, qT = 0, qReady = false, curiousOn = false, tug = false, tugDone = false // press-and-hold wave state (see ripple())
 const addJig = (x, y, dx, dy, amp) => jigs.push({ x, y, dx, dy, amp, t: 0 })
 const disp = (x, y) => {
   let ox = 0, oy = 0
@@ -708,8 +710,49 @@ function* curiousBrain() {
     setGait('rest'); J.speed = 0
     yield* turnTo(hdg(J.x, J.y, cur.x, cur.y), 500)
     qReady = true
-    while (!stop()) yield
+    while (!stop()) {
+      if (qT > 5 * 0.9 + 0.6) { yield* tugSeq(); return } // the "!" has had a moment to show
+      yield
+    }
   } finally { qReady = false; resetPose() }
+}
+// James shoots silk at the cursor and reels it in. The real cursor cannot be moved by a page, so it is
+// hidden and a drawn one is dragged instead. Shaking hard or letting go snaps the thread.
+const TUG_SHAKE = 260 // cursor travel (in u) within about half a second that breaks free
+function* tugSeq() {
+  const line = $('tug'), fc = $('fc')
+  const ax = cur.x, ay = cur.y
+  let fx = ax, fy = ay, lx = ax, ly = ay, shake = 0, t = 0, broke = false
+  const draw = (ex, ey) => line.setAttribute('d', `M${f1(J.x)},${f1(J.y)}L${f1(ex)},${f1(ey)}`)
+  tug = true; tugDone = true; tearing = false
+  try {
+    line.style.display = ''
+    while (t < 0.25 && cur.down) { t += dt; const k = Math.min(1, t / 0.25); draw(J.x + (ax - J.x) * k, J.y + (ay - J.y) * k); yield }
+    if (!cur.down) return
+    stage.style.cursor = 'none'; fc.style.display = ''
+    t = 0
+    while (cur.down) {
+      t += dt
+      shake = shake * Math.exp(-4 * dt) + Math.hypot(cur.x - lx, cur.y - ly)
+      lx = cur.x; ly = cur.y
+      if (shake > TUG_SHAKE * u) { broke = true; break }
+      const dx = J.x - fx, dy = J.y - fy, d = Math.hypot(dx, dy) || 1
+      if (d < 24 * u) break
+      const beat = Math.max(0, Math.sin(t * 6)) // one heave per beat
+      const step = Math.min((28 + 130 * beat) * u * dt, d)
+      fx += dx / d * step; fy += dy / d * step
+      // The hidden mouse still tugs a little against the thread.
+      const gx = fx + clamp((cur.x - ax) * 0.15, -18 * u, 18 * u), gy = fy + clamp((cur.y - ay) * 0.15, -18 * u, 18 * u)
+      J.ang = hdg(J.x, J.y, gx, gy); J.lunge = -5 * u * beat
+      draw(gx, gy)
+      fc.setAttribute('transform', `translate(${f1(gx)} ${f1(gy)})`)
+      yield
+    }
+    if (broke) tearAt({ kind: 'ring', ax: J.x, ay: J.y, bx: fx, by: fy }, 0.5, 0, 1)
+  } finally {
+    tug = false; J.lunge = 0
+    line.style.display = 'none'; fc.style.display = 'none'; stage.style.cursor = ''
+  }
 }
 function* stalkBrain() {
   J.mode = 'stalk'
@@ -877,7 +920,7 @@ stage.addEventListener('pointermove', e => {
   const dtm = Math.max(8, now - cur.lastEv) / 1000
   const step = Math.hypot(x - cur.x, y - cur.y)
   cur.speed = cur.speed * 0.6 + (step / dtm) * 0.4
-  if (cur.down && tearing && step > 0) tear(cur.x, cur.y, x, y)
+  if (cur.down && tearing && !tug && step > 0) tear(cur.x, cur.y, x, y)
   if (cur.down) cur.travel += step
   cur.x = x; cur.y = y; cur.lastEv = now; cur.last = time; cur.moved = true; cur.present = true
 })
@@ -932,7 +975,8 @@ const ripHeal = () => {
 const ripple = () => {
   ripHeal()
   holdT = cur.down && !held ? holdT + dt : 0
-  const on = holdT > 0.35
+  if (!cur.down) tugDone = false
+  const on = holdT > 0.35 && !tug && !tugDone
   ripOn += ((on ? 1 : 0) - ripOn) * Math.min(1, dt * (on ? 8 : 10))
   const qm = $('qm')
   if (ripOn < 0.01) { for (const p of ripP) p.setAttribute("d", ""); ripGrow = 0; ripScale = 1; qT = 0; qm.setAttribute('opacity', 0); return }
@@ -1035,6 +1079,7 @@ const frame = now => {
   requestAnimationFrame(frame)
 }
 requestAnimationFrame(frame)
+
 
 
 
