@@ -175,6 +175,7 @@ stage.innerHTML = `<svg id="sv" xmlns="http://www.w3.org/2000/svg" preserveAspec
 <path id="tug" class="thread" style="display:none"/>
 <g id="jam"><g id="spG">${SPIDER}</g><text id="label" class="name">James</text><text id="bang" class="bang" opacity="0">!</text><text id="qm" class="bang" opacity="0" style="font-weight:500;fill:#bdbdbd"></text></g>
 <path id="fc" d="M0 0V17L4.5 13L7.5 19.5L10.2 18.3L7.3 12H13Z" fill="#eee" stroke="#000" style="display:none;pointer-events:none"/>
+<path id="wrap" class="thread" d="" style="display:none;pointer-events:none"/>
 </svg>`
 const $ = id => document.getElementById(id)
 const sv = $('sv'), webL = $('webL'), preyL = $('preyL'), shellL = $('shellL')
@@ -719,8 +720,17 @@ function* curiousBrain() {
 // James shoots silk at the cursor and reels it in. The real cursor cannot be moved by a page, so it is
 // hidden and a drawn one is dragged instead. Shaking hard or letting go snaps the thread.
 const TUG_SHAKE = 260 // cursor travel (in u) within about half a second that breaks free
+// Silk tangled around the caught cursor: ragged spokes with crooked loops strung between them.
+const wrapPath = () => {
+  const cx = 5, cy = 10, n = 9, pt = (a, r) => `${f1(cx + Math.cos(a) * r)} ${f1(cy + Math.sin(a) * r)}`
+  const ang = Array.from({ length: n }, (_, i) => i / n * Math.PI * 2 + rnd(-0.2, 0.2))
+  let d = ang.map(a => `M${pt(a, 2)}L${pt(a, rnd(19, 27))}`).join('')
+  for (const R of [8, 13, 18]) d += 'M' + ang.map(a => pt(a, R * rnd(0.75, 1.2))).join('L') + 'Z'
+  for (let i = 0; i < 4; i++) d += `M${pt(rnd(0, 6.28), rnd(8, 15))}L${pt(rnd(0, 6.28), rnd(8, 15))}` // threads across the arrow
+  return d
+}
 function* tugSeq() {
-  const line = $('tug'), fc = $('fc')
+  const line = $('tug'), fc = $('fc'), wrap = $('wrap')
   const ax = cur.x, ay = cur.y
   let fx = ax, fy = ay, lx = ax, ly = ay, shake = 0, t = 0, broke = false
   const draw = (ex, ey) => line.setAttribute('d', `M${f1(J.x)},${f1(J.y)}L${f1(ex)},${f1(ey)}`)
@@ -730,6 +740,7 @@ function* tugSeq() {
     while (t < 0.25 && cur.down) { t += dt; const k = Math.min(1, t / 0.25); draw(J.x + (ax - J.x) * k, J.y + (ay - J.y) * k); yield }
     if (!cur.down) return
     stage.style.cursor = 'none'; fc.style.display = ''
+    wrap.setAttribute('d', wrapPath()); wrap.style.display = ''; wrap.style.opacity = 0
     t = 0
     while (cur.down) {
       t += dt
@@ -746,12 +757,14 @@ function* tugSeq() {
       J.ang = hdg(J.x, J.y, gx, gy); J.lunge = -5 * u * beat
       draw(gx, gy)
       fc.setAttribute('transform', `translate(${f1(gx)} ${f1(gy)})`)
+      wrap.setAttribute('transform', `translate(${f1(gx)} ${f1(gy)})`)
+      wrap.style.opacity = f2(Math.min(1, t / 0.5))
       yield
     }
     if (broke) tearAt({ kind: 'ring', ax: J.x, ay: J.y, bx: fx, by: fy }, 0.5, 0, 1)
   } finally {
     tug = false; J.lunge = 0
-    line.style.display = 'none'; fc.style.display = 'none'; stage.style.cursor = ''
+    line.style.display = 'none'; fc.style.display = 'none'; wrap.style.display = 'none'; stage.style.cursor = ''
   }
 }
 function* stalkBrain() {
@@ -1079,6 +1092,7 @@ const frame = now => {
   requestAnimationFrame(frame)
 }
 requestAnimationFrame(frame)
+
 
 
 
